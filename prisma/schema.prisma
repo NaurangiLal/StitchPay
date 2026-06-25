@@ -1,0 +1,164 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Merchant {
+  id        String   @id @default(uuid())
+  name      String
+  email     String   @unique
+  stores    Store[]
+  users     User[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Store {
+  id             String         @id @default(uuid())
+  name           String
+  address        String?
+  phone          String?
+  merchantId     String
+  merchant       Merchant       @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  transactions   Transaction[]
+  customers      Customer[]
+  rewardRules    RewardRule[]
+  dailySummaries DailySummary[]
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+}
+
+enum UserRole {
+  OWNER
+  MANAGER
+  CASHIER
+}
+
+model User {
+  id         String   @id @default(uuid())
+  email      String   @unique
+  name       String
+  role       UserRole @default(OWNER)
+  merchantId String
+  merchant   Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model Customer {
+  id             String          @id @default(uuid())
+  name           String
+  email          String?
+  phone          String
+  segment        String          @default("NEW") // "NEW", "REPEAT", "HIGH_SPENDER", "AT_RISK"
+  storeId        String
+  store          Store           @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  loyaltyAccount LoyaltyAccount?
+  transactions   Transaction[]
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+}
+
+enum LoyaltyTier {
+  BRONZE
+  SILVER
+  GOLD
+}
+
+model LoyaltyAccount {
+  id              String       @id @default(uuid())
+  customerId      String       @unique
+  customer        Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  pointsBalance   Int          @default(0)
+  cashbackBalance Float        @default(0.0)
+  visitsCount     Int          @default(0)
+  tier            LoyaltyTier  @default(BRONZE)
+  redemptions     Redemption[]
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+}
+
+enum TransactionStatus {
+  COMPLETED
+  PENDING
+  FAILED
+}
+
+model Transaction {
+  id                  String            @id @default(uuid())
+  storeId             String
+  store               Store             @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  customerId          String?
+  customer            Customer?         @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  amount              Float
+  status              TransactionStatus @default(COMPLETED)
+  paymentMethods      PaymentMethod[]
+  loyaltyPointsEarned Int               @default(0)
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+}
+
+enum PaymentType {
+  UPI
+  CASH
+  CARD
+}
+
+model PaymentMethod {
+  id            String      @id @default(uuid())
+  transactionId String
+  transaction   Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  method        PaymentType
+  amount        Float
+  createdAt     DateTime    @default(now())
+}
+
+enum RewardRuleType {
+  POINTS
+  CASHBACK
+  VISIT
+}
+
+model RewardRule {
+  id          String         @id @default(uuid())
+  storeId     String
+  store       Store          @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  name        String
+  type        RewardRuleType @default(POINTS)
+  ratio       Float          @default(1.0) // 1.0 = 1 point per rupee, or 0.05 = 5% cashback
+  minPurchase Float          @default(0.0)
+  isActive    Boolean        @default(true)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+}
+
+model Redemption {
+  id               String         @id @default(uuid())
+  loyaltyAccountId String
+  loyaltyAccount   LoyaltyAccount @relation(fields: [loyaltyAccountId], references: [id], onDelete: Cascade)
+  pointsRedeemed   Int            @default(0)
+  cashbackRedeemed Float          @default(0.0)
+  value            Float
+  createdAt        DateTime       @default(now())
+}
+
+model DailySummary {
+  id                 String   @id @default(uuid())
+  storeId            String
+  store              Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  date               DateTime
+  totalRevenue       Float    @default(0.0)
+  transactionCount   Int      @default(0)
+  upiRevenue         Float    @default(0.0)
+  cashRevenue        Float    @default(0.0)
+  cardRevenue        Float    @default(0.0)
+  repeatCustomerCount Int      @default(0)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+}

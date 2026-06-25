@@ -1,0 +1,80 @@
+@import "tailwindcss";
+
+@theme {
+  --color-primary: #0d9488;
+  --color-primary-hover: #0f766e;
+  --color-primary-container: #008378;
+  --color-on-primary: #ffffff;
+  
+  --color-secondary: #006398;
+  --color-secondary-hover: #035380;
+  --color-secondary-container: #5bb8fe;
+  --color-on-secondary: #ffffff;
+  
+  --color-tertiary: #924628;
+  --color-on-tertiary: #ffffff;
+  
+  --color-surface-bg: #f8f9ff;
+  --color-surface-card: #ffffff;
+  --color-surface-dim: #cbdbf5;
+  --color-surface-container-lowest: #ffffff;
+  --color-surface-container-low: #eff4ff;
+  --color-surface-container: #e5eeff;
+  --color-surface-container-high: #dce9ff;
+  --color-surface-container-highest: #d3e4fe;
+  
+  --color-on-surface: #0b1c30;
+  --color-on-surface-variant: #3d4947;
+  
+  --color-border-outline: #6d7a77;
+  --color-border-outline-variant: #bcc9c6;
+  --color-border-light: #e2e8f0;
+  
+  --font-sans: var(--font-inter), sans-serif;
+  --font-geist: var(--font-geist-sans), sans-serif;
+  
+  --radius-sm: 0.25rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+  --radius-2xl: 1.5rem;
+  
+  --shadow-soft: 0 2px 4px rgba(11, 28, 48, 0.03), 0 12px 24px rgba(11, 28, 48, 0.05);
+}
+
+:root {
+  --background: #f8f9ff;
+  --foreground: #0b1c30;
+}
+
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+}
+
+/* Custom classes for tabular figures */
+.font-numeric {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Smooth transitions */
+.transition-all-custom {
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Scrollbar styling */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #bcc9c6;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #6d7a77;
+}
