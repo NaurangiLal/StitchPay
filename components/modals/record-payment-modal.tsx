@@ -2,14 +2,13 @@
 
 import { useState, useEffect } from 'react';
 import { useAppStore } from '@/lib/store';
-import { mockDb } from '@/lib/mockDb';
-import { dbService } from '@/lib/db';
+import * as dbService from '@/lib/actions';
 import { X, Check, Loader2, AlertCircle } from 'lucide-react';
 import { formatCurrency } from '@/lib/utils';
 import { PaymentType } from '@/types';
 
 export default function RecordPaymentModal() {
-  const { isRecordPaymentOpen, setRecordPaymentOpen, currentStoreId } = useAppStore();
+  const { isRecordPaymentOpen, setRecordPaymentOpen, currentStoreId, bumpData } = useAppStore();
 
   const [customers, setCustomers] = useState<any[]>([]);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
@@ -27,7 +26,7 @@ export default function RecordPaymentModal() {
 
   useEffect(() => {
     if (isRecordPaymentOpen) {
-      setCustomers(mockDb.getCustomers(currentStoreId));
+      (async () => setCustomers(await dbService.getCustomers(currentStoreId)))();
       resetForm();
     }
   }, [isRecordPaymentOpen, currentStoreId]);
@@ -55,8 +54,8 @@ export default function RecordPaymentModal() {
     setError(null);
 
     const totalAmt = parseFloat(amount);
-    if (isNaN(totalAmt) || totalAmt <= 0) {
-      setError('Please enter a valid transaction amount.');
+    if (isNaN(totalAmt) || totalAmt < 0.01 || totalAmt > 999999.99) {
+      setError('Amount must be between ₹0.01 and ₹9,99,999.99.');
       return;
     }
 
@@ -104,10 +103,8 @@ export default function RecordPaymentModal() {
       setSuccess(true);
       setTimeout(() => {
         setRecordPaymentOpen(false);
-        // Refresh page to show new transactions
-        if (typeof window !== 'undefined') {
-          window.location.reload();
-        }
+        // Signal data pages to re-fetch in place — no full reload (which would log the user out).
+        bumpData();
       }, 1200);
     } catch (e: any) {
       setError(e.message || 'Failed to record payment. Please try again.');
@@ -121,6 +118,8 @@ export default function RecordPaymentModal() {
   const splitSum = getSplitSum();
   const totalAmt = parseFloat(amount) || 0;
   const splitDiff = totalAmt - splitSum;
+  // Consistent ₹0.01 tolerance (matches the submit-time check).
+  const splitMatched = Math.abs(splitDiff) <= 0.01;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in font-geist">
@@ -266,11 +265,11 @@ export default function RecordPaymentModal() {
                 {/* Balance validation alert */}
                 <div className="flex items-center justify-between text-xs pt-1.5 border-t border-border-light font-numeric">
                   <span className="text-on-surface-variant">Allocated: {formatCurrency(splitSum)}</span>
-                  <span className={splitDiff === 0 ? 'text-emerald-600 font-bold' : 'text-rose-600 font-medium'}>
-                    {splitDiff === 0 
-                      ? '✓ Matched' 
-                      : splitDiff > 0 
-                        ? `₹${splitDiff.toFixed(2)} remaining` 
+                  <span className={splitMatched ? 'text-emerald-600 font-bold' : 'text-rose-600 font-medium'}>
+                    {splitMatched
+                      ? '✓ Matched'
+                      : splitDiff > 0
+                        ? `₹${splitDiff.toFixed(2)} remaining`
                         : `₹${Math.abs(splitDiff).toFixed(2)} over limit`
                     }
                   </span>
@@ -290,7 +289,7 @@ export default function RecordPaymentModal() {
               </button>
               <button
                 type="submit"
-                disabled={isSubmitting || (paymentType === 'SPLIT' && splitDiff !== 0)}
+                disabled={isSubmitting || (paymentType === 'SPLIT' && !splitMatched)}
                 className="px-4 py-2 bg-primary hover:bg-primary-hover disabled:bg-gray-200 text-white disabled:text-gray-400 font-semibold text-xs rounded-md shadow-sm transition-all-custom flex items-center gap-1.5 cursor-pointer"
               >
                 {isSubmitting ? (

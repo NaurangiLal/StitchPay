@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useAppStore } from '@/lib/store';
-import { dbService } from '@/lib/db';
+import * as dbService from '@/lib/actions';
 import { 
   Search, 
   Filter, 
@@ -16,9 +16,10 @@ import { formatCurrency, formatDateTime } from '@/lib/utils';
 import { cn } from '@/lib/utils';
 
 export default function TransactionsPage() {
-  const { currentStoreId, setRecordPaymentOpen } = useAppStore();
+  const { currentStoreId, setRecordPaymentOpen, dataVersion } = useAppStore();
   const [loading, setLoading] = useState(true);
-  
+  const [error, setError] = useState<string | null>(null);
+
   // Data State
   const [allTransactions, setAllTransactions] = useState<any[]>([]);
   const [filteredTransactions, setFilteredTransactions] = useState<any[]>([]);
@@ -35,18 +36,21 @@ export default function TransactionsPage() {
   useEffect(() => {
     async function loadTransactions() {
       setLoading(true);
+      setError(null);
       try {
         const txs = await dbService.getTransactions(currentStoreId);
         setAllTransactions(txs);
         setFilteredTransactions(txs);
-      } catch (error) {
-        console.error('Failed to load transactions:', error);
+      } catch (e) {
+        console.error('Failed to load transactions:', e);
+        setError('We could not load transactions for this store. Please try again.');
       } finally {
         setLoading(false);
       }
     }
     loadTransactions();
-  }, [currentStoreId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentStoreId, dataVersion]);
 
   // Apply filters programmatically on state changes
   useEffect(() => {
@@ -80,17 +84,18 @@ export default function TransactionsPage() {
     // 4. Date Filter
     if (dateFilter !== 'ALL') {
       const now = new Date();
+      const DAY = 1000 * 60 * 60 * 24;
       result = result.filter(t => {
         const txDate = new Date(t.createdAt);
-        const diffTime = Math.abs(now.getTime() - txDate.getTime());
-        const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-        
+        const diff = now.getTime() - txDate.getTime();
+        if (diff < 0) return false; // exclude future-dated transactions
+
         if (dateFilter === 'TODAY') {
           return txDate.toDateString() === now.toDateString();
         } else if (dateFilter === 'WEEK') {
-          return diffDays <= 7;
+          return diff <= 7 * DAY;
         } else if (dateFilter === 'MONTH') {
-          return diffDays <= 30;
+          return diff <= 30 * DAY;
         }
         return true;
       });
@@ -99,9 +104,15 @@ export default function TransactionsPage() {
     setFilteredTransactions(result);
   }, [searchQuery, methodFilter, statusFilter, dateFilter, allTransactions]);
 
+  // Escape a CSV cell: quote it when it contains a comma, quote, or newline.
+  const esc = (v: any) => {
+    const s = String(v ?? '');
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+
   const handleExportCSV = () => {
     if (filteredTransactions.length === 0) return;
-    
+
     // Create CSV content
     const headers = ['Transaction ID', 'Date', 'Customer', 'Amount', 'Payment Modes', 'Status', 'Points Earned'];
     const rows = filteredTransactions.map(t => [
@@ -114,8 +125,8 @@ export default function TransactionsPage() {
       t.loyaltyPointsEarned
     ]);
 
-    const csvContent = "data:text/csv;charset=utf-8," 
-      + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
+    const csvContent = "data:text/csv;charset=utf-8,"
+      + [headers.map(esc).join(','), ...rows.map(e => e.map(esc).join(','))].join('\n');
     
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement("a");
@@ -131,6 +142,15 @@ export default function TransactionsPage() {
       <div className="flex flex-col items-center justify-center min-h-[60vh] gap-3">
         <div className="w-10 h-10 border-4 border-primary border-t-transparent rounded-full animate-spin" />
         <p className="text-sm text-on-surface-variant font-medium font-geist">Retrieving store ledger...</p>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[60vh] gap-3 text-center">
+        <AlertCircle className="w-10 h-10 text-rose-500" />
+        <p className="text-sm font-semibold text-on-surface font-geist">{error}</p>
       </div>
     );
   }
@@ -248,8 +268,8 @@ export default function TransactionsPage() {
                       className="hover:bg-surface-container-low/30 transition-colors group cursor-pointer"
                       onClick={() => setSelectedTx(tx)}
                     >
-                      <td className="px-5 py-3.5 font-semibold text-on-surface font-numeric max-w-[120px] truncate">
-                        #{tx.id.replace('tx-uuid-', '').replace('tx-', '')}
+                      <td className="px-5 py-3.5 font-semibold text-on-surface font-numeric max-w-[120px] truncate" title={tx.id}>
+                        {tx.id.slice(0, 8)}…
                       </td>
                       <td className="px-5 py-3.5 text-on-surface-variant font-sans">
                         {formatDateTime(tx.createdAt)}

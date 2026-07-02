@@ -2,20 +2,13 @@
 
 import { useState, useEffect } from 'react';
 import { useAppStore } from '@/lib/store';
-import { dbService } from '@/lib/db';
-import { 
-  BarChart3, 
-  Download, 
-  Calendar, 
-  TrendingUp, 
-  CreditCard, 
-  Coins, 
-  Users,
-  Search,
-  Filter
+import * as dbService from '@/lib/actions';
+import {
+  BarChart3,
+  Download,
+  TrendingUp,
 } from 'lucide-react';
 import { formatCurrency } from '@/lib/utils';
-import { cn } from '@/lib/utils';
 import {
   BarChart,
   Bar,
@@ -30,13 +23,12 @@ import {
 } from 'recharts';
 
 export default function ReportsPage() {
-  const { currentStoreId } = useAppStore();
+  const { currentStoreId, dataVersion } = useAppStore();
   const [loading, setLoading] = useState(true);
-  
+
   const [dailyData, setDailyData] = useState<any[]>([]);
   const [dateRange, setDateRange] = useState<'7' | '15' | '30'>('15');
 
-  // Aggregated Stats
   const [summaryStats, setSummaryStats] = useState({
     totalSales: 0,
     txCount: 0,
@@ -50,40 +42,62 @@ export default function ReportsPage() {
     async function loadReports() {
       setLoading(true);
       try {
-        const summaries = await dbService.getDailySummaries(currentStoreId);
-        
-        // Filter daily summaries by date range (last N records)
+        const [summaries, txs] = await Promise.all([
+          dbService.getDailySummaries(currentStoreId),
+          dbService.getTransactions(currentStoreId),
+        ]);
         const count = parseInt(dateRange);
-        const filtered = summaries.slice(-count);
 
-        // Map for charts
-        const formatted = filtered.map(s => {
-          const dateObj = new Date(s.date);
-          return {
-            ...s,
-            dateFormatted: dateObj.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }),
-            aov: s.transactionCount > 0 ? s.totalRevenue / s.transactionCount : 0
-          };
+        // Index summaries by calendar day.
+        const byDate = new Map<string, any>();
+        summaries.forEach((s: any) => byDate.set(new Date(s.date).toISOString().split('T')[0], s));
+
+        // Distinct loyalty customers per day (completed txs with a linked customer).
+        const custByDate = new Map<string, Set<string>>();
+        txs.forEach((t: any) => {
+          if (t.status !== 'COMPLETED' || !t.customerId) return;
+          const key = new Date(t.createdAt).toISOString().split('T')[0];
+          if (!custByDate.has(key)) custByDate.set(key, new Set());
+          custByDate.get(key)!.add(t.customerId);
         });
 
-        setDailyData(formatted);
+        // One row per CALENDAR DAY in the window (zero-filled), oldest -> newest.
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const series: any[] = [];
+        for (let i = count - 1; i >= 0; i--) {
+          const d = new Date(today);
+          d.setDate(today.getDate() - i);
+          const key = d.toISOString().split('T')[0];
+          const s = byDate.get(key);
+          const totalRevenue = s?.totalRevenue ?? 0;
+          const transactionCount = s?.transactionCount ?? 0;
+          series.push({
+            id: s?.id ?? `empty-${key}`,
+            date: d,
+            dateFormatted: d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }),
+            totalRevenue,
+            transactionCount,
+            upiRevenue: s?.upiRevenue ?? 0,
+            cashRevenue: s?.cashRevenue ?? 0,
+            cardRevenue: s?.cardRevenue ?? 0,
+            loyaltyCustomers: custByDate.get(key)?.size ?? 0,
+            aov: transactionCount > 0 ? totalRevenue / transactionCount : 0,
+          });
+        }
 
-        // Aggregations
-        const totalSales = filtered.reduce((acc, curr) => acc + curr.totalRevenue, 0);
-        const txCount = filtered.reduce((acc, curr) => acc + curr.transactionCount, 0);
-        const upiSales = filtered.reduce((acc, curr) => acc + curr.upiRevenue, 0);
-        const cashSales = filtered.reduce((acc, curr) => acc + curr.cashRevenue, 0);
-        const cardSales = filtered.reduce((acc, curr) => acc + curr.cardRevenue, 0);
+        setDailyData(series);
 
+        const totalSales = series.reduce((a, c) => a + c.totalRevenue, 0);
+        const txCount = series.reduce((a, c) => a + c.transactionCount, 0);
         setSummaryStats({
           totalSales,
           txCount,
           aov: txCount > 0 ? totalSales / txCount : 0,
-          upiSales,
-          cashSales,
-          cardSales
+          upiSales: series.reduce((a, c) => a + c.upiRevenue, 0),
+          cashSales: series.reduce((a, c) => a + c.cashRevenue, 0),
+          cardSales: series.reduce((a, c) => a + c.cardRevenue, 0),
         });
-
       } catch (error) {
         console.error('Failed to load reports:', error);
       } finally {
@@ -91,26 +105,38 @@ export default function ReportsPage() {
       }
     }
     loadReports();
-  }, [currentStoreId, dateRange]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentStoreId, dateRange, dataVersion]);
 
   const handleDownloadPDF = () => {
-    alert(`Report PDF Generation Triggered!\nDownloading file: Business_Summary_Report_${currentStoreId}_${dateRange}_Days.pdf`);
+    // Demo mode: spec-mandated confirmation dialog.
+    window.confirm('PDF report generation is not available in demo mode.');
+  };
+
+  const share = (part: number, total: number) =>
+    total > 0 ? ((part / total) * 100).toFixed(1) : '0.0';
+
+  // Escape a CSV cell: quote it when it contains a comma, quote, or newline.
+  const esc = (v: any) => {
+    const s = String(v ?? '');
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
 
   const handleDownloadCSV = () => {
     if (dailyData.length === 0) return;
-    const headers = ['Date', 'Total Sales', 'Transactions', 'UPI Revenue', 'Cash Revenue', 'Card Revenue', 'Repeat Customers'];
+    const headers = ['Reporting Date', 'Total Sales', 'Transaction Count', 'Avg Order Value', 'UPI Share %', 'Card Share %', 'Cash Share %', 'Loyalty Customers'];
     const rows = dailyData.map(d => [
       new Date(d.date).toISOString().split('T')[0],
       d.totalRevenue,
       d.transactionCount,
-      d.upiRevenue,
-      d.cashRevenue,
-      d.cardRevenue,
-      d.repeatCustomerCount
+      d.transactionCount > 0 ? d.aov.toFixed(2) : '',
+      share(d.upiRevenue, d.totalRevenue),
+      share(d.cardRevenue, d.totalRevenue),
+      share(d.cashRevenue, d.totalRevenue),
+      d.loyaltyCustomers,
     ]);
-    const csvContent = "data:text/csv;charset=utf-8," 
-      + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
+    const csvContent = "data:text/csv;charset=utf-8,"
+      + [headers.map(esc).join(','), ...rows.map(e => e.map(esc).join(','))].join('\n');
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement("a");
     link.setAttribute("href", encodedUri);
@@ -128,6 +154,13 @@ export default function ReportsPage() {
       </div>
     );
   }
+
+  const hasData = summaryStats.txCount > 0;
+  const emptyMsg = (
+    <div className="flex items-center justify-center h-full text-on-surface-variant text-xs">
+      No sales data recorded in this date range.
+    </div>
+  );
 
   return (
     <div className="space-y-6 font-geist">
@@ -154,12 +187,13 @@ export default function ReportsPage() {
 
           <button
             onClick={handleDownloadCSV}
-            className="flex items-center gap-1.5 px-3 h-10 border border-border-light hover:bg-surface-container-low text-xs font-semibold rounded-md transition-colors cursor-pointer"
+            disabled={dailyData.length === 0}
+            className="flex items-center gap-1.5 px-3 h-10 border border-border-light hover:bg-surface-container-low disabled:opacity-50 text-xs font-semibold rounded-md transition-colors cursor-pointer"
           >
             <Download className="w-4 h-4 text-on-surface-variant" />
             <span className="hidden sm:inline">CSV</span>
           </button>
-          
+
           <button
             onClick={handleDownloadPDF}
             className="flex items-center gap-1.5 px-3 h-10 bg-primary text-white hover:bg-primary-hover text-xs font-semibold rounded-md shadow-sm transition-all-custom cursor-pointer"
@@ -175,10 +209,7 @@ export default function ReportsPage() {
         <div className="bg-surface-container-lowest border border-border-light rounded-xl p-4 shadow-soft">
           <span className="text-[10px] font-bold text-on-surface-variant uppercase tracking-wider">Total Sales Revenue</span>
           <p className="text-xl font-bold text-primary mt-2 font-numeric">{formatCurrency(summaryStats.totalSales)}</p>
-          <span className="text-[10px] text-emerald-600 font-bold flex items-center gap-0.5 mt-1">
-            <TrendingUp className="w-3 h-3" />
-            <span>+12% vs prev. period</span>
-          </span>
+          <span className="text-[10px] text-on-surface-variant font-sans mt-1 block">Across the selected range</span>
         </div>
 
         <div className="bg-surface-container-lowest border border-border-light rounded-xl p-4 shadow-soft">
@@ -196,29 +227,30 @@ export default function ReportsPage() {
         <div className="bg-surface-container-lowest border border-border-light rounded-xl p-4 shadow-soft">
           <span className="text-[10px] font-bold text-on-surface-variant uppercase tracking-wider">Payment Mode Share</span>
           <div className="flex gap-2 text-xs font-numeric mt-2 font-bold">
-            <span className="text-teal-700 bg-teal-50 px-1.5 py-0.5 rounded">UPI: {((summaryStats.upiSales / (summaryStats.totalSales || 1)) * 100).toFixed(0)}%</span>
-            <span className="text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded">Card: {((summaryStats.cardSales / (summaryStats.totalSales || 1)) * 100).toFixed(0)}%</span>
+            <span className="text-teal-700 bg-teal-50 px-1.5 py-0.5 rounded">UPI: {share(summaryStats.upiSales, summaryStats.totalSales)}%</span>
+            <span className="text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded">Card: {share(summaryStats.cardSales, summaryStats.totalSales)}%</span>
           </div>
-          <span className="text-[10px] text-on-surface-variant font-sans mt-1.5 block">UPI remains dominant method</span>
+          <span className="text-[10px] text-on-surface-variant font-sans mt-1.5 block">Share of total revenue</span>
         </div>
       </div>
 
       {/* Main Reports Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Sales vs Transactions Line/Area Chart */}
+        {/* Sales vs Transactions Line Chart */}
         <div className="bg-surface-container-lowest border border-border-light rounded-xl p-5 shadow-soft">
           <div className="border-b border-border-light pb-3.5 mb-4">
             <h3 className="text-sm font-bold text-on-surface">Revenue Growth & Ticket Volume</h3>
             <p className="text-xs text-on-surface-variant mt-0.5 font-sans">Correlation between revenue sums and count of transactions</p>
           </div>
           <div className="h-72 w-full text-xs font-sans">
+            {hasData ? (
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={dailyData} margin={{ top: 10, right: 10, left: -25, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
                 <XAxis dataKey="dateFormatted" stroke="#94a3b8" tickLine={false} />
                 <YAxis yAxisId="left" stroke="#94a3b8" tickLine={false} />
                 <YAxis yAxisId="right" orientation="right" stroke="#94a3b8" tickLine={false} />
-                <Tooltip 
+                <Tooltip
                   contentStyle={{ backgroundColor: '#ffffff', borderRadius: '8px', border: '1px solid #e2e8f0' }}
                   formatter={(val: any, name: any) => [
                     name === 'totalRevenue' ? formatCurrency(Number(val)) : val,
@@ -230,6 +262,7 @@ export default function ReportsPage() {
                 <Line yAxisId="right" type="monotone" dataKey="transactionCount" name="transactionCount" stroke="#0284c7" strokeWidth={2} />
               </LineChart>
             </ResponsiveContainer>
+            ) : emptyMsg}
           </div>
         </div>
 
@@ -240,12 +273,13 @@ export default function ReportsPage() {
             <p className="text-xs text-on-surface-variant mt-0.5 font-sans">Stacked daily view of cash flows divided among payment options</p>
           </div>
           <div className="h-72 w-full text-xs font-sans">
+            {hasData ? (
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={dailyData} margin={{ top: 10, right: 10, left: -25, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
                 <XAxis dataKey="dateFormatted" stroke="#94a3b8" tickLine={false} />
                 <YAxis stroke="#94a3b8" tickLine={false} />
-                <Tooltip 
+                <Tooltip
                   contentStyle={{ backgroundColor: '#ffffff', borderRadius: '8px', border: '1px solid #e2e8f0' }}
                   formatter={(val: any) => [formatCurrency(Number(val)), 'Volume']}
                 />
@@ -255,6 +289,7 @@ export default function ReportsPage() {
                 <Bar dataKey="cashRevenue" name="Cash" stackId="a" fill="#64748b" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
+            ) : emptyMsg}
           </div>
         </div>
       </div>
@@ -287,13 +322,13 @@ export default function ReportsPage() {
                     </td>
                     <td className="px-5 py-3 font-bold text-primary">{formatCurrency(day.totalRevenue)}</td>
                     <td className="px-5 py-3">{day.transactionCount} bills</td>
-                    <td className="px-5 py-3">{formatCurrency(day.aov)}</td>
-                    <td className="px-5 py-3 text-teal-600 font-semibold">{formatCurrency(day.upiRevenue)}</td>
-                    <td className="px-5 py-3 text-sky-600">{formatCurrency(day.cardRevenue)}</td>
-                    <td className="px-5 py-3 text-slate-500">{formatCurrency(day.cashRevenue)}</td>
+                    <td className="px-5 py-3">{day.transactionCount > 0 ? formatCurrency(day.aov) : '—'}</td>
+                    <td className="px-5 py-3 text-teal-600 font-semibold">{share(day.upiRevenue, day.totalRevenue)}%</td>
+                    <td className="px-5 py-3 text-sky-600">{share(day.cardRevenue, day.totalRevenue)}%</td>
+                    <td className="px-5 py-3 text-slate-500">{share(day.cashRevenue, day.totalRevenue)}%</td>
                     <td className="px-5 py-3">
                       <span className="font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-full font-geist text-[10px]">
-                        {day.repeatCustomerCount} active
+                        {day.loyaltyCustomers} active
                       </span>
                     </td>
                   </tr>

@@ -28,6 +28,11 @@ export interface User {
   name: string;
   role: UserRole;
   merchantId: string;
+  /**
+   * Stores this staff member may access.
+   * Empty array (or OWNER role) = access to every store in the merchant.
+   */
+  assignedStoreIds?: string[];
   createdAt: Date;
   updatedAt: Date;
 }

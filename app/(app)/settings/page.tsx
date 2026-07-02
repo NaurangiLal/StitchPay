@@ -2,8 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useAppStore } from '@/lib/store';
-import { dbService } from '@/lib/db';
-import { mockDb } from '@/lib/mockDb';
+import * as dbService from '@/lib/actions';
 import { 
   Settings, 
   Store, 
@@ -24,8 +23,7 @@ import {
 import { cn } from '@/lib/utils';
 
 export default function SettingsPage() {
-  const { currentStoreId, currentUserRole, addStore } = useAppStore();
-  const { removeStore, setStoreId, stores } = useAppStore();
+  const { currentStoreId, currentMerchantId, currentUserRole, addStore, removeStore, setStoreId, stores } = useAppStore();
   const [loading, setLoading] = useState(true);
 
   // Tab control
@@ -49,6 +47,12 @@ export default function SettingsPage() {
   const [newStaffEmail, setNewStaffEmail] = useState('');
   const [newStaffRole, setNewStaffRole] = useState<'OWNER' | 'MANAGER' | 'CASHIER'>('CASHIER');
 
+  // Edit Staff modal state
+  const [editStaff, setEditStaff] = useState<any | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editRole, setEditRole] = useState<'OWNER' | 'MANAGER' | 'CASHIER'>('CASHIER');
+  const [editStoreIds, setEditStoreIds] = useState<string[]>([]);
+
   // Integrations Toggles
   const [integrations, setIntegrations] = useState([
     { id: 'whatsapp', name: 'WhatsApp Promotions', desc: 'Send automated SMS vouchers & loyalty balances on receipt.', connected: true, logo: '💬' },
@@ -70,7 +74,7 @@ export default function SettingsPage() {
   const loadSettings = async () => {
     setLoading(true);
     try {
-      const stores = await dbService.getStores();
+      const stores = await dbService.getStores(currentMerchantId);
       const currentStore = stores.find(s => s.id === currentStoreId);
       if (currentStore) {
         setStoreName(currentStore.name);
@@ -78,7 +82,7 @@ export default function SettingsPage() {
         setStorePhone(currentStore.phone || '');
       }
 
-      const users = await dbService.getUsers();
+      const users = await dbService.getUsers(currentMerchantId);
       setStaffList(users);
     } catch (e) {
       console.error(e);
@@ -89,7 +93,8 @@ export default function SettingsPage() {
 
   useEffect(() => {
     loadSettings();
-  }, [currentStoreId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentStoreId, currentMerchantId]);
 
   const showFeedback = (type: 'success' | 'error', msg: string) => {
     setFeedback({ type, msg });
@@ -122,20 +127,32 @@ export default function SettingsPage() {
       showFeedback('error', 'Staff name and email are required.');
       return;
     }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newStaffEmail.trim())) {
+      showFeedback('error', 'Please enter a valid email address.');
+      return;
+    }
+    if (staffList.some((u) => u.email.toLowerCase() === newStaffEmail.trim().toLowerCase())) {
+      showFeedback('error', 'That email is already assigned to a staff member.');
+      return;
+    }
 
     try {
       await dbService.addUser({
-        name: newStaffName,
-        email: newStaffEmail,
-        role: newStaffRole
+        name: newStaffName.trim(),
+        email: newStaffEmail.trim(),
+        role: newStaffRole,
+        merchantId: currentMerchantId,
+        // New non-owner staff are assigned to the current store by default;
+        // owners get merchant-wide access ([]).
+        assignedStoreIds: newStaffRole === 'OWNER' ? [] : [currentStoreId],
       });
       setNewStaffName('');
       setNewStaffEmail('');
       setNewStaffRole('CASHIER');
       showFeedback('success', 'New staff member registered.');
       loadSettings(); // refresh list
-    } catch (err) {
-      showFeedback('error', 'Failed to register staff.');
+    } catch (err: any) {
+      showFeedback('error', err?.message || 'Failed to register staff.');
     }
   };
 
@@ -154,6 +171,39 @@ export default function SettingsPage() {
     }
   };
 
+  const openEditStaff = (user: any) => {
+    setEditStaff(user);
+    setEditName(user.name);
+    setEditRole(user.role);
+    setEditStoreIds(user.assignedStoreIds ?? []);
+  };
+
+  const toggleEditStore = (storeId: string) => {
+    setEditStoreIds((prev) =>
+      prev.includes(storeId) ? prev.filter((s) => s !== storeId) : [...prev, storeId]
+    );
+  };
+
+  const handleEditStaffSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editName.trim()) {
+      showFeedback('error', 'Staff name is required.');
+      return;
+    }
+    try {
+      await dbService.updateUser(editStaff.id, {
+        name: editName.trim(),
+        role: editRole,
+        assignedStoreIds: editRole === 'OWNER' ? [] : editStoreIds,
+      });
+      setEditStaff(null);
+      showFeedback('success', 'Staff member updated.');
+      loadSettings();
+    } catch (err: any) {
+      showFeedback('error', err?.message || 'Failed to update staff.');
+    }
+  };
+
   const handleToggleIntegration = (id: string) => {
     setIntegrations(prev => prev.map(item => {
       if (item.id === id) {
@@ -163,6 +213,25 @@ export default function SettingsPage() {
       }
       return item;
     }));
+  };
+
+  const handleDeleteStore = async (store: any) => {
+    if (stores.length <= 1) {
+      showFeedback('error', 'You must keep at least one store branch.');
+      return;
+    }
+    if (!confirm(`Delete "${store.name}"? All of its data will be removed.`)) return;
+    try {
+      await dbService.deleteStore(store.id);
+      removeStore(store.id);
+      if (currentStoreId === store.id) {
+        const remaining = stores.filter((s) => s.id !== store.id);
+        if (remaining[0]) setStoreId(remaining[0].id);
+      }
+      showFeedback('success', 'Store branch deleted.');
+    } catch (err: any) {
+      showFeedback('error', err?.message || 'Failed to delete store.');
+    }
   };
 
   const handleCreateStore = async (e: React.FormEvent) => {
@@ -185,12 +254,11 @@ export default function SettingsPage() {
 
     setIsCreatingStore(true);
     try {
-      const merchant = await dbService.getMerchant();
       const newStore = await dbService.createStore({
         name: trimmedName,
         address: newStoreAddress.trim() || null,
         phone: newStorePhone.trim() || null,
-        merchantId: merchant.id,
+        merchantId: currentMerchantId,
       });
       // Add to Zustand so Navbar updates instantly — no reload needed
       addStore(newStore as any);
@@ -241,6 +309,55 @@ export default function SettingsPage() {
         </div>
       )}
 
+      {/* Edit Staff Modal */}
+      {editStaff && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <div className="fixed inset-0" onClick={() => setEditStaff(null)} />
+          <form onSubmit={handleEditStaffSubmit} className="relative bg-surface-container-lowest border border-border-light rounded-xl shadow-lg w-full max-w-md overflow-hidden z-10 p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-border-light pb-3">
+              <h3 className="text-sm font-semibold text-on-surface">Edit Staff Member</h3>
+              <button type="button" onClick={() => setEditStaff(null)} className="p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container rounded">
+                <span className="text-lg leading-none">×</span>
+              </button>
+            </div>
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-on-surface-variant uppercase tracking-wider">Full Name</label>
+                <input type="text" value={editName} onChange={(e) => setEditName(e.target.value)} className="w-full h-10 px-3 bg-surface-container-low border border-border-light rounded-md text-xs focus:border-primary outline-none" />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-on-surface-variant uppercase tracking-wider">Access Role</label>
+                <select value={editRole} onChange={(e) => setEditRole(e.target.value as any)} className="w-full h-10 px-3 bg-surface-container-low border border-border-light rounded-md text-xs focus:border-primary outline-none">
+                  <option value="CASHIER">CASHIER</option>
+                  <option value="MANAGER">MANAGER</option>
+                  <option value="OWNER">OWNER</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-on-surface-variant uppercase tracking-wider">Assigned Stores</label>
+                {editRole === 'OWNER' ? (
+                  <p className="text-[11px] text-on-surface-variant font-sans">Owners have access to all store branches.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {stores.map((s) => (
+                      <label key={s.id} className="flex items-center gap-2 text-xs text-on-surface cursor-pointer">
+                        <input type="checkbox" checked={editStoreIds.includes(s.id)} onChange={() => toggleEditStore(s.id)} />
+                        <span>{s.name}</span>
+                      </label>
+                    ))}
+                    {stores.length === 0 && <p className="text-[11px] text-on-surface-variant">No stores available.</p>}
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-border-light">
+              <button type="button" onClick={() => setEditStaff(null)} className="px-4 py-2 border border-border-light hover:bg-surface-container-low text-xs font-semibold rounded-md transition-colors cursor-pointer">Cancel</button>
+              <button type="submit" className="px-4 py-2 bg-primary hover:bg-primary-hover text-white text-xs font-semibold rounded-md shadow-sm transition-all-custom cursor-pointer">Save Changes</button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Tabs list */}
       <div className="flex border-b border-border-light text-xs font-semibold overflow-x-auto gap-2">
         {[
@@ -285,6 +402,7 @@ export default function SettingsPage() {
                 <input
                   type="text"
                   required
+                  maxLength={100}
                   placeholder="e.g. Samosa Hub - Noida"
                   value={storeName}
                   onChange={(e) => setStoreName(e.target.value)}
@@ -479,12 +597,20 @@ export default function SettingsPage() {
                           </span>
                         </td>
                         <td className="px-4 py-2.5 text-right">
-                          <button
-                            onClick={() => handleDeleteStaff(user.id)}
-                            className="p-1 text-on-surface-variant hover:text-rose-600 rounded hover:bg-rose-50 transition-colors"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          <div className="flex items-center justify-end gap-1">
+                            <button
+                              onClick={() => openEditStaff(user)}
+                              className="px-2 py-1 text-[10px] font-bold rounded border border-border-light hover:bg-surface-container-low text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              onClick={() => handleDeleteStaff(user.id)}
+                              className="p-1 text-on-surface-variant hover:text-rose-600 rounded hover:bg-rose-50 transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -540,6 +666,32 @@ export default function SettingsPage() {
         {/* STORES TAB */}
         {activeTab === 'stores' && (
           <div className="space-y-6">
+            {/* Existing store branches */}
+            <div>
+              <h3 className="text-xs font-bold text-on-surface uppercase tracking-wider border-b border-border-light pb-2 mb-3">
+                Your Store Branches
+              </h3>
+              <div className="space-y-2">
+                {stores.map((s) => (
+                  <div key={s.id} className="flex items-center justify-between p-3 border border-border-light rounded-lg">
+                    <div>
+                      <p className="text-xs font-bold text-on-surface">{s.name}</p>
+                      <p className="text-[10px] text-on-surface-variant font-sans">{s.address || 'No address on file'}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteStore(s)}
+                      disabled={stores.length <= 1}
+                      className="p-1.5 text-on-surface-variant hover:text-rose-600 rounded hover:bg-rose-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                      title={stores.length <= 1 ? 'At least one store is required' : 'Delete store'}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
             <div>
               <h3 className="text-xs font-bold text-on-surface uppercase tracking-wider border-b border-border-light pb-2 mb-1">
                 Create New Store Branch

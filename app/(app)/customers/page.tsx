@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useAppStore } from '@/lib/store';
-import { dbService } from '@/lib/db';
+import * as dbService from '@/lib/actions';
 import { 
   Search, 
   UserPlus, 
@@ -13,13 +13,14 @@ import {
   Calendar,
   Sparkles,
   TrendingUp,
+  AlertCircle,
   X
 } from 'lucide-react';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { cn } from '@/lib/utils';
 
 export default function CustomersPage() {
-  const { currentStoreId } = useAppStore();
+  const { currentStoreId, dataVersion } = useAppStore();
   const [loading, setLoading] = useState(true);
 
   const [customers, setCustomers] = useState<any[]>([]);
@@ -28,9 +29,11 @@ export default function CustomersPage() {
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
   const [segmentFilter, setSegmentFilter] = useState('ALL');
+  const [error, setError] = useState<string | null>(null);
 
-  // Add Customer Modal
+  // Add / Edit Customer Modal
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [newName, setNewName] = useState('');
   const [newPhone, setNewPhone] = useState('');
   const [newEmail, setNewEmail] = useState('');
@@ -38,12 +41,14 @@ export default function CustomersPage() {
 
   const loadCustomers = async () => {
     setLoading(true);
+    setError(null);
     try {
       const data = await dbService.getCustomers(currentStoreId);
       setCustomers(data);
       setFilteredCustomers(data);
     } catch (e) {
       console.error(e);
+      setError('We could not load customers for this store. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -51,7 +56,8 @@ export default function CustomersPage() {
 
   useEffect(() => {
     loadCustomers();
-  }, [currentStoreId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentStoreId, dataVersion]);
 
   // Apply filters
   useEffect(() => {
@@ -77,26 +83,76 @@ export default function CustomersPage() {
     e.preventDefault();
     setSubmitError(null);
 
-    if (!newName.trim() || !newPhone.trim()) {
-      setSubmitError('Name and phone number are required.');
+    if (!newName.trim()) {
+      setSubmitError('Customer name is required.');
+      return;
+    }
+    if (!/^\d{10}$/.test(newPhone.trim())) {
+      setSubmitError('Phone number must be exactly 10 digits.');
+      return;
+    }
+    if (newEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail.trim())) {
+      setSubmitError('Please enter a valid email address, or leave it blank.');
       return;
     }
 
     try {
-      await dbService.addCustomer({
-        name: newName,
-        email: newEmail || null,
-        phone: newPhone,
-        storeId: currentStoreId
-      });
+      if (editingId) {
+        await dbService.updateCustomer(editingId, {
+          name: newName.trim(),
+          email: newEmail.trim() || null,
+          phone: newPhone.trim(),
+        });
+      } else {
+        await dbService.addCustomer({
+          name: newName.trim(),
+          email: newEmail.trim() || null,
+          phone: newPhone.trim(),
+          storeId: currentStoreId,
+        });
+      }
 
-      setIsAddModalOpen(false);
-      setNewName('');
-      setNewPhone('');
-      setNewEmail('');
+      closeCustomerModal();
       loadCustomers();
     } catch (err: any) {
-      setSubmitError(err.message || 'Failed to create customer. Try again.');
+      setSubmitError(err.message || 'Failed to save customer. Try again.');
+    }
+  };
+
+  const openAddCustomer = () => {
+    setEditingId(null);
+    setNewName('');
+    setNewPhone('');
+    setNewEmail('');
+    setSubmitError(null);
+    setIsAddModalOpen(true);
+  };
+
+  const openEditCustomer = (c: any) => {
+    setEditingId(c.id);
+    setNewName(c.name);
+    setNewPhone(c.phone);
+    setNewEmail(c.email || '');
+    setSubmitError(null);
+    setIsAddModalOpen(true);
+  };
+
+  const closeCustomerModal = () => {
+    setIsAddModalOpen(false);
+    setEditingId(null);
+    setNewName('');
+    setNewPhone('');
+    setNewEmail('');
+    setSubmitError(null);
+  };
+
+  const handleDeleteCustomer = async (c: any) => {
+    if (!confirm(`Remove ${c.name} from this store's registry? This cannot be undone.`)) return;
+    try {
+      await dbService.deleteCustomer(c.id);
+      loadCustomers();
+    } catch (e) {
+      console.error('Failed to delete customer:', e);
     }
   };
 
@@ -126,6 +182,15 @@ export default function CustomersPage() {
     );
   }
 
+  if (error) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[60vh] gap-3 text-center">
+        <AlertCircle className="w-10 h-10 text-rose-500" />
+        <p className="text-sm font-semibold text-on-surface font-geist">{error}</p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6 font-geist">
       {/* Header */}
@@ -137,7 +202,7 @@ export default function CustomersPage() {
           </p>
         </div>
         <button
-          onClick={() => setIsAddModalOpen(true)}
+          onClick={openAddCustomer}
           className="flex items-center gap-1.5 px-3.5 py-2 bg-primary text-white hover:bg-primary-hover active:scale-[0.98] rounded-md text-sm font-semibold shadow-sm transition-all-custom self-start sm:self-auto cursor-pointer"
         >
           <UserPlus className="w-4 h-4" />
@@ -261,6 +326,22 @@ export default function CustomersPage() {
                     </div>
                   )}
                 </div>
+
+                {/* Card actions */}
+                <div className="mt-3 flex items-center justify-end gap-2">
+                  <button
+                    onClick={() => openEditCustomer(c)}
+                    className="px-2.5 py-1 text-[10px] font-bold rounded border border-border-light hover:bg-surface-container-low text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    onClick={() => handleDeleteCustomer(c)}
+                    className="px-2.5 py-1 text-[10px] font-bold rounded border border-rose-200 text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                  >
+                    Delete
+                  </button>
+                </div>
               </div>
             );
           })
@@ -278,16 +359,16 @@ export default function CustomersPage() {
       {/* Add Customer Drawer/Modal */}
       {isAddModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-          <div className="fixed inset-0" onClick={() => setIsAddModalOpen(false)} />
+          <div className="fixed inset-0" onClick={closeCustomerModal} />
           <form 
             onSubmit={handleAddCustomerSubmit}
             className="relative bg-surface-container-lowest border border-border-light rounded-xl shadow-lg w-full max-w-md overflow-hidden z-10 p-5 space-y-4"
           >
             <div className="flex items-center justify-between border-b border-border-light pb-3">
-              <h3 className="text-sm font-semibold text-on-surface">Register New Loyalty Member</h3>
+              <h3 className="text-sm font-semibold text-on-surface">{editingId ? 'Edit Customer' : 'Register New Loyalty Member'}</h3>
               <button 
                 type="button"
-                onClick={() => setIsAddModalOpen(false)}
+                onClick={closeCustomerModal}
                 className="p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-container rounded"
               >
                 <X className="w-5 h-5" />
@@ -314,18 +395,6 @@ export default function CustomersPage() {
               </div>
 
               <div className="space-y-1">
-                <label className="text-[10px] font-bold text-on-surface-variant uppercase tracking-wider">Phone Number *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. 9812345678"
-                  value={newPhone}
-                  onChange={(e) => setNewPhone(e.target.value)}
-                  className="w-full h-10 px-3 bg-surface-container-low border border-border-light rounded-md text-xs focus:border-primary outline-none font-numeric"
-                />
-              </div>
-
-              <div className="space-y-1">
                 <label className="text-[10px] font-bold text-on-surface-variant uppercase tracking-wider">Email Address</label>
                 <input
                   type="email"
@@ -340,7 +409,7 @@ export default function CustomersPage() {
             <div className="flex items-center justify-end gap-2 pt-3 border-t border-border-light">
               <button
                 type="button"
-                onClick={() => setIsAddModalOpen(false)}
+                onClick={closeCustomerModal}
                 className="px-4 py-2 border border-border-light hover:bg-surface-container-low text-xs font-semibold rounded-md transition-colors cursor-pointer"
               >
                 Cancel
@@ -349,7 +418,7 @@ export default function CustomersPage() {
                 type="submit"
                 className="px-4 py-2 bg-primary hover:bg-primary-hover text-white text-xs font-semibold rounded-md shadow-sm transition-all-custom cursor-pointer"
               >
-                Register Member
+                {editingId ? 'Save Changes' : 'Register Member'}
               </button>
             </div>
           </form>
