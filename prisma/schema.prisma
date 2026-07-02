@@ -6,7 +6,11 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
+  provider  = "postgresql"
+  // Pooled connection (Supabase transaction pooler, port 6543) used by the app at runtime.
+  url       = env("DATABASE_URL")
+  // Direct connection (port 5432) used only for migrations (can't run through the pooler).
+  directUrl = env("DIRECT_URL")
 }
 
 model Merchant {
@@ -30,6 +34,7 @@ model Store {
   customers      Customer[]
   rewardRules    RewardRule[]
   dailySummaries DailySummary[]
+  staff          User[]         @relation("StoreStaff")
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
 }
@@ -41,14 +46,19 @@ enum UserRole {
 }
 
 model User {
-  id         String   @id @default(uuid())
-  email      String   @unique
-  name       String
-  role       UserRole @default(OWNER)
-  merchantId String
-  merchant   Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  id             String   @id @default(uuid())
+  email          String   @unique
+  name           String
+  role           UserRole @default(OWNER)
+  // Links this app user to its Supabase Auth account (auth.users.id).
+  // Nullable so seeding can run before auth accounts are provisioned.
+  supabaseUserId String?  @unique
+  merchantId     String
+  merchant       Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  // Stores this staff member may access. Empty (or OWNER role) = all stores in the merchant.
+  assignedStores Store[]  @relation("StoreStaff")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 }
 
 model Customer {

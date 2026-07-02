@@ -1,36 +1,90 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# StitchPay
 
-## Getting Started
+A small-business **finance + loyalty** platform for Indian retailers, cafés, and kiosks. Record multi-mode payments (UPI / Card / Cash / Split), track store performance through KPI dashboards and charts, manage a segmented customer registry, run configurable loyalty reward programs, and export business reports.
 
-First, run the development server:
+Built as a **Next.js 16 (App Router)** application following the *Stitch* design system — Corporate Modern with a Soft Edge, anchored by Teal 600.
+
+---
+
+## Tech stack
+
+| Layer | Choice |
+|-------|--------|
+| Framework | Next.js 16 (App Router) + React 19 |
+| Language | TypeScript |
+| Database | PostgreSQL (Supabase) via Prisma ORM 7 |
+| Demo fallback | In-memory mock DB (zero-config) |
+| State | Zustand |
+| UI | Tailwind CSS v4 + Radix UI + lucide-react |
+| Charts | Recharts |
+
+The data layer (`lib/db.ts` → `dbService`) transparently routes every operation to **Prisma/PostgreSQL** when `DATABASE_URL` is configured, and falls back to the **in-memory mock DB** otherwise — so the app runs with or without a database.
+
+---
+
+## Getting started
+
+### 1. Install dependencies
+
+```bash
+npm install
+```
+
+### 2. Run in demo mode (no database needed)
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000). With no reachable `DATABASE_URL`, the app serves seeded in-memory data.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### 3. Run against Supabase (persistent)
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Set both connection strings in `.env` (Supabase → Project Settings → Database → Connection string):
 
-## Learn More
+```env
+# Pooled connection (port 6543) — used by the running app
+DATABASE_URL="postgresql://postgres.<ref>:<password>@<region>.pooler.supabase.com:6543/postgres?pgbouncer=true"
+# Direct connection (port 5432) — used only by migrations
+DIRECT_URL="postgresql://postgres.<ref>:<password>@<region>.pooler.supabase.com:5432/postgres"
+```
 
-To learn more about Next.js, take a look at the following resources:
+Then push the schema and seed data:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+npx prisma migrate deploy
+npx prisma db seed
+npm run dev
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+---
 
-## Deploy on Vercel
+## Project structure
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```
+app/                 Routes — (app) shell group + public landing & login
+  (app)/dashboard    KPI cards, revenue trend, payment-split, recent activity
+  (app)/transactions Filterable ledger + CSV export + audit modal
+  (app)/customers    Segmented registry + add-customer
+  (app)/loyalty      Reward-rule editor + AI retention recommendations
+  (app)/reports      Date-filtered analytics charts + ledger summary
+  (app)/settings     Store profile, payments, staff, integrations, create-store
+components/          Layout (navbar, sidebar), modals, UI primitives
+lib/                 db.ts (dbService), mockDb.ts, store.ts (Zustand), utils
+prisma/              schema.prisma, seed.ts
+types/               Shared TypeScript model types
+.kiro/specs/         Product spec (requirements, design, tasks)
+DESIGN.md            Design-system reference
+PROJECT_PLAN.md      Build plan, stages, JTBD, and tech-stack rationale
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+---
+
+## Scripts
+
+| Command | Description |
+|---------|-------------|
+| `npm run dev` | Start the dev server |
+| `npm run build` | Production build |
+| `npm run start` | Serve the production build |
+| `npm run lint` | Run ESLint |

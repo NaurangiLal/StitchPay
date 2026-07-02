@@ -1,11 +1,11 @@
-import { 
-  Merchant, Store, User, Customer, LoyaltyAccount, 
+import {
+  Merchant, Store, User, Customer, LoyaltyAccount,
   Transaction, PaymentMethod, RewardRule, Redemption, DailySummary,
   PaymentType, TransactionStatus
 } from '../types';
 
 interface MockDbStore {
-  merchant: Merchant;
+  merchants: Merchant[];
   stores: Store[];
   users: User[];
   customers: Customer[];
@@ -18,6 +18,7 @@ interface MockDbStore {
 }
 
 declare global {
+  // eslint-disable-next-line no-var
   var mockDbStore: MockDbStore | undefined;
 }
 
@@ -26,18 +27,32 @@ export function getMockDb(): MockDbStore {
     return globalThis.mockDbStore;
   }
 
-  // Generate realistic data
-  const merchantId = 'm1-merchant-uuid';
+  // ===== Merchant A: "Shivansh Shaurya Finance" (two stores) =====
+  const merchantAId = 'm1-merchant-uuid';
   const store1Id = 's1-samosa-hub-uuid';
   const store2Id = 's2-chai-point-uuid';
 
-  const merchant: Merchant = {
-    id: merchantId,
-    name: 'Shivansh Shaurya Finance',
-    email: 'shivansh@shauryafinance.com',
-    createdAt: new Date('2026-01-01'),
-    updatedAt: new Date('2026-06-19'),
-  };
+  // ===== Merchant B: "Verma Retail Co" (two stores) — proves isolation =====
+  const merchantBId = 'm2-merchant-uuid';
+  const store3Id = 's3-verma-mart-uuid';
+  const store4Id = 's4-verma-express-uuid';
+
+  const merchants: Merchant[] = [
+    {
+      id: merchantAId,
+      name: 'Shivansh Shaurya Finance',
+      email: 'shivansh@shauryafinance.com',
+      createdAt: new Date('2026-01-01'),
+      updatedAt: new Date('2026-06-19'),
+    },
+    {
+      id: merchantBId,
+      name: 'Verma Retail Co',
+      email: 'neha@vermaretail.com',
+      createdAt: new Date('2026-02-01'),
+      updatedAt: new Date('2026-06-19'),
+    },
+  ];
 
   const stores: Store[] = [
     {
@@ -45,7 +60,7 @@ export function getMockDb(): MockDbStore {
       name: 'Samosa Hub - Sector 62',
       address: 'Plot 45, Sector 62, Noida, UP, 201301',
       phone: '+91 98765 43210',
-      merchantId,
+      merchantId: merchantAId,
       createdAt: new Date('2026-01-10'),
       updatedAt: new Date('2026-06-19'),
     },
@@ -54,19 +69,40 @@ export function getMockDb(): MockDbStore {
       name: 'Chai Point - Tech Park',
       address: 'Ground Floor, Block B, Tech Park, Noida, UP, 201301',
       phone: '+91 98765 43211',
-      merchantId,
+      merchantId: merchantAId,
       createdAt: new Date('2026-02-15'),
       updatedAt: new Date('2026-06-19'),
-    }
+    },
+    {
+      id: store3Id,
+      name: 'Verma Mart - Sector 18',
+      address: 'Shop 12, Sector 18 Market, Noida, UP, 201301',
+      phone: '+91 91234 56780',
+      merchantId: merchantBId,
+      createdAt: new Date('2026-02-20'),
+      updatedAt: new Date('2026-06-19'),
+    },
+    {
+      id: store4Id,
+      name: 'Verma Express - Mall Road',
+      address: '1st Floor, Mall Road, Ghaziabad, UP, 201001',
+      phone: '+91 91234 56781',
+      merchantId: merchantBId,
+      createdAt: new Date('2026-03-05'),
+      updatedAt: new Date('2026-06-19'),
+    },
   ];
 
+  // Staff. assignedStoreIds = [] means "all stores in the merchant" (owners).
+  // Non-owners are restricted to the listed store(s).
   const users: User[] = [
     {
       id: 'u1-owner',
       name: 'Shivansh Shaurya',
       email: 'shivansh@shauryafinance.com',
       role: 'OWNER',
-      merchantId,
+      merchantId: merchantAId,
+      assignedStoreIds: [],
       createdAt: new Date('2026-01-01'),
       updatedAt: new Date('2026-06-19'),
     },
@@ -75,7 +111,8 @@ export function getMockDb(): MockDbStore {
       name: 'Rohan Sharma',
       email: 'rohan@shauryafinance.com',
       role: 'MANAGER',
-      merchantId,
+      merchantId: merchantAId,
+      assignedStoreIds: [store1Id, store2Id],
       createdAt: new Date('2026-02-01'),
       updatedAt: new Date('2026-06-19'),
     },
@@ -84,12 +121,34 @@ export function getMockDb(): MockDbStore {
       name: 'Priya Patel',
       email: 'priya@shauryafinance.com',
       role: 'CASHIER',
-      merchantId,
+      merchantId: merchantAId,
+      assignedStoreIds: [store1Id], // restricted to Samosa Hub only
       createdAt: new Date('2026-03-01'),
       updatedAt: new Date('2026-06-19'),
-    }
+    },
+    {
+      id: 'u4-owner-b',
+      name: 'Neha Verma',
+      email: 'neha@vermaretail.com',
+      role: 'OWNER',
+      merchantId: merchantBId,
+      assignedStoreIds: [],
+      createdAt: new Date('2026-02-01'),
+      updatedAt: new Date('2026-06-19'),
+    },
+    {
+      id: 'u5-cashier-b',
+      name: 'Arjun Das',
+      email: 'arjun@vermaretail.com',
+      role: 'CASHIER',
+      merchantId: merchantBId,
+      assignedStoreIds: [store3Id], // restricted to Verma Mart only
+      createdAt: new Date('2026-03-10'),
+      updatedAt: new Date('2026-06-19'),
+    },
   ];
 
+  // Customers — c1..c10 belong to Merchant A, c11..c14 to Merchant B.
   const rawCustomers = [
     { id: 'c1', name: 'Aarav Mehta', email: 'aarav.mehta@gmail.com', phone: '9812345670', segment: 'HIGH_SPENDER' as const, storeId: store1Id, tier: 'GOLD' as const, visits: 24, points: 1450, cashback: 125.50 },
     { id: 'c2', name: 'Ananya Iyer', email: 'ananya.iyer@yahoo.com', phone: '9823456781', segment: 'REPEAT' as const, storeId: store1Id, tier: 'SILVER' as const, visits: 12, points: 580, cashback: 45.00 },
@@ -101,6 +160,11 @@ export function getMockDb(): MockDbStore {
     { id: 'c8', name: 'Aditya Rao', email: null, phone: '9889012347', segment: 'NEW' as const, storeId: store2Id, tier: 'BRONZE' as const, visits: 1, points: 25, cashback: 0.00 },
     { id: 'c9', name: 'Riya Sen', email: 'riya.sen@gmail.com', phone: '9890123458', segment: 'AT_RISK' as const, storeId: store2Id, tier: 'BRONZE' as const, visits: 3, points: 90, cashback: 5.00 },
     { id: 'c10', name: 'Sai Karthik', email: 'karthik.sai@gmail.com', phone: '9801234569', segment: 'REPEAT' as const, storeId: store2Id, tier: 'SILVER' as const, visits: 14, points: 720, cashback: 65.00 },
+    // Merchant B customers
+    { id: 'c11', name: 'Pooja Bhatt', email: 'pooja.bhatt@gmail.com', phone: '9911223344', segment: 'REPEAT' as const, storeId: store3Id, tier: 'SILVER' as const, visits: 9, points: 410, cashback: 22.00 },
+    { id: 'c12', name: 'Rahul Malhotra', email: 'rahul.m@gmail.com', phone: '9922334455', segment: 'HIGH_SPENDER' as const, storeId: store3Id, tier: 'GOLD' as const, visits: 16, points: 1300, cashback: 150.00 },
+    { id: 'c13', name: 'Sneha Kapoor', email: null, phone: '9933445566', segment: 'NEW' as const, storeId: store4Id, tier: 'BRONZE' as const, visits: 1, points: 30, cashback: 0.00 },
+    { id: 'c14', name: 'Vikram Joshi', email: 'vikram.joshi@gmail.com', phone: '9944556677', segment: 'AT_RISK' as const, storeId: store4Id, tier: 'BRONZE' as const, visits: 4, points: 110, cashback: 8.00 },
   ];
 
   const customers: Customer[] = rawCustomers.map(rc => ({
@@ -158,15 +222,29 @@ export function getMockDb(): MockDbStore {
       isActive: true,
       createdAt: new Date('2026-02-15'),
       updatedAt: new Date('2026-06-19'),
-    }
+    },
+    {
+      id: 'rule4-s3',
+      storeId: store3Id,
+      name: 'Verma Mart Points',
+      type: 'POINTS',
+      ratio: 0.1,
+      minPurchase: 100,
+      isActive: true,
+      createdAt: new Date('2026-02-20'),
+      updatedAt: new Date('2026-06-19'),
+    },
   ];
 
-  // Generate 60 transactions spread over 30 days
+  // Repeat-customer IDs used to seed the daily-summary repeat count (seed data only).
+  const repeatSeedCustomerIds = ['c1', 'c2', 'c3', 'c7', 'c10', 'c11', 'c12'];
+
   const transactions: Transaction[] = [];
   const paymentMethods: PaymentMethod[] = [];
   const startDay = new Date();
   startDay.setDate(startDay.getDate() - 30);
 
+  // Merchant A transaction blueprint (customer indices point into rawCustomers 0..9)
   const mockTxConfigs = [
     { amount: 120, customerIndex: 0, storeId: store1Id, method: 'UPI' as const },
     { amount: 80, customerIndex: 1, storeId: store1Id, method: 'CASH' as const },
@@ -178,62 +256,74 @@ export function getMockDb(): MockDbStore {
     { amount: 40, customerIndex: 7, storeId: store2Id, method: 'CASH' as const },
     { amount: 110, customerIndex: 8, storeId: store2Id, method: 'UPI' as const },
     { amount: 220, customerIndex: 9, storeId: store2Id, method: 'CARD' as const },
-    // Split payment cases
     { amount: 500, customerIndex: 2, storeId: store1Id, method: 'SPLIT' as const, splitDetails: [{ m: 'UPI' as const, a: 300 }, { m: 'CASH' as const, a: 200 }] },
     { amount: 250, customerIndex: 6, storeId: store2Id, method: 'SPLIT' as const, splitDetails: [{ m: 'CARD' as const, a: 150 }, { m: 'UPI' as const, a: 100 }] },
   ];
 
-  for (let i = 0; i < 75; i++) {
-    const date = new Date(startDay);
-    date.setDate(startDay.getDate() + Math.floor(i / 2.5));
-    date.setHours(9 + (i % 11), (i * 7) % 60, (i * 13) % 60);
+  // Merchant B transaction blueprint (customer indices point into rawCustomers 10..13)
+  const mockTxConfigsB = [
+    { amount: 300, customerIndex: 10, storeId: store3Id, method: 'UPI' as const },
+    { amount: 175, customerIndex: 11, storeId: store3Id, method: 'CARD' as const },
+    { amount: 60, customerIndex: 12, storeId: store4Id, method: 'CASH' as const },
+    { amount: 130, customerIndex: 13, storeId: store4Id, method: 'UPI' as const },
+    { amount: 420, customerIndex: 11, storeId: store3Id, method: 'SPLIT' as const, splitDetails: [{ m: 'UPI' as const, a: 220 }, { m: 'CARD' as const, a: 200 }] },
+  ];
 
-    const config = mockTxConfigs[i % mockTxConfigs.length];
-    const txId = `tx-uuid-${i}`;
+  const buildTxns = (configs: typeof mockTxConfigs, count: number, idPrefix: string) => {
+    for (let i = 0; i < count; i++) {
+      const date = new Date(startDay);
+      date.setDate(startDay.getDate() + Math.floor(i / 2.5));
+      date.setHours(9 + (i % 11), (i * 7) % 60, (i * 13) % 60);
 
-    const pointsEarned = Math.floor(config.amount / 10);
+      const config = configs[i % configs.length];
+      const txId = `${idPrefix}-${i}`;
+      const pointsEarned = Math.floor(config.amount / 10);
 
-    const tx: Transaction = {
-      id: txId,
-      storeId: config.storeId,
-      customerId: rawCustomers[config.customerIndex].id,
-      customerName: rawCustomers[config.customerIndex].name,
-      amount: config.amount,
-      status: i % 18 === 0 ? 'FAILED' : i % 23 === 0 ? 'PENDING' : 'COMPLETED',
-      loyaltyPointsEarned: pointsEarned,
-      createdAt: date,
-      updatedAt: date,
-      paymentMethods: []
-    };
+      const tx: Transaction = {
+        id: txId,
+        storeId: config.storeId,
+        customerId: rawCustomers[config.customerIndex].id,
+        customerName: rawCustomers[config.customerIndex].name,
+        amount: config.amount,
+        status: i % 18 === 0 ? 'FAILED' : i % 23 === 0 ? 'PENDING' : 'COMPLETED',
+        loyaltyPointsEarned: pointsEarned,
+        createdAt: date,
+        updatedAt: date,
+        paymentMethods: [],
+      };
 
-    if (config.method === 'SPLIT' && config.splitDetails) {
-      config.splitDetails.forEach((sd, idx) => {
+      if (config.method === 'SPLIT' && config.splitDetails) {
+        config.splitDetails.forEach((sd, idx) => {
+          const pm: PaymentMethod = {
+            id: `pm-${txId}-${idx}`,
+            transactionId: txId,
+            method: sd.m,
+            amount: sd.a,
+            createdAt: date,
+          };
+          paymentMethods.push(pm);
+          tx.paymentMethods.push(pm);
+        });
+      } else {
         const pm: PaymentMethod = {
-          id: `pm-uuid-${i}-${idx}`,
+          id: `pm-${txId}`,
           transactionId: txId,
-          method: sd.m,
-          amount: sd.a,
-          createdAt: date
+          method: config.method as PaymentType,
+          amount: config.amount,
+          createdAt: date,
         };
         paymentMethods.push(pm);
         tx.paymentMethods.push(pm);
-      });
-    } else {
-      const pm: PaymentMethod = {
-        id: `pm-uuid-${i}`,
-        transactionId: txId,
-        method: config.method as any,
-        amount: config.amount,
-        createdAt: date
-      };
-      paymentMethods.push(pm);
-      tx.paymentMethods.push(pm);
+      }
+
+      transactions.push(tx);
     }
+  };
 
-    transactions.push(tx);
-  }
+  buildTxns(mockTxConfigs, 75, 'tx-uuid');
+  buildTxns(mockTxConfigsB as typeof mockTxConfigs, 20, 'txb-uuid');
 
-  // Pre-calculate Daily summaries for reports
+  // Pre-calculate daily summaries (per store, per day) from completed transactions.
   const dailySummaries: DailySummary[] = [];
   const dateMap: { [key: string]: { [storeId: string]: DailySummary } } = {};
 
@@ -267,8 +357,7 @@ export function getMockDb(): MockDbStore {
       if (pm.method === 'CARD') summary.cardRevenue += pm.amount;
     });
 
-    // Check if repeat (we can mock this by checking customerIndex or just making 40% repeat)
-    if (tx.customerId && ['c1', 'c2', 'c3', 'c7', 'c10'].includes(tx.customerId)) {
+    if (tx.customerId && repeatSeedCustomerIds.includes(tx.customerId)) {
       summary.repeatCustomerCount += 1;
     }
   });
@@ -286,7 +375,7 @@ export function getMockDb(): MockDbStore {
       pointsRedeemed: 200,
       cashbackRedeemed: 0.00,
       value: 20.00,
-      createdAt: new Date('2026-06-10')
+      createdAt: new Date('2026-06-10'),
     },
     {
       id: 'red-2',
@@ -294,12 +383,12 @@ export function getMockDb(): MockDbStore {
       pointsRedeemed: 500,
       cashbackRedeemed: 50.00,
       value: 100.00,
-      createdAt: new Date('2026-06-15')
-    }
+      createdAt: new Date('2026-06-15'),
+    },
   ];
 
   const newStore: MockDbStore = {
-    merchant,
+    merchants,
     stores,
     users,
     customers,
@@ -308,20 +397,90 @@ export function getMockDb(): MockDbStore {
     paymentMethods,
     rewardRules,
     redemptions,
-    dailySummaries
+    dailySummaries,
   };
 
   globalThis.mockDbStore = newStore;
   return newStore;
 }
 
+// ---- Tenancy helpers -------------------------------------------------------
+
+// Which stores can a given user see?
+// OWNER (or a user with no explicit assignment) sees every store in their merchant;
+// other roles see only their assigned store(s).
+function visibleStoresForUser(db: MockDbStore, userId: string): Store[] {
+  const user = db.users.find(u => u.id === userId);
+  if (!user) return [];
+  const merchantStores = db.stores.filter(s => s.merchantId === user.merchantId);
+  if (user.role === 'OWNER' || !user.assignedStoreIds || user.assignedStoreIds.length === 0) {
+    return merchantStores;
+  }
+  return merchantStores.filter(s => user.assignedStoreIds!.includes(s.id));
+}
+
+// Loyalty earnings for one completed transaction, derived from the store's ACTIVE reward rules.
+// Falls back to a default 0.1 points/₹ when a store has no active rules at all.
+export function computeLoyaltyEarnings(
+  rules: RewardRule[],
+  storeId: string,
+  amount: number
+): { points: number; cashback: number } {
+  const active = rules.filter(r => r.storeId === storeId && r.isActive);
+  if (active.length === 0) {
+    return { points: Math.floor(amount * 0.1), cashback: 0 };
+  }
+  let points = 0;
+  let cashback = 0;
+  for (const rule of active) {
+    if (amount < rule.minPurchase) continue; // rule gated by minimum purchase
+    if (rule.type === 'POINTS') points += Math.floor(amount * rule.ratio);
+    else if (rule.type === 'VISIT') points += Math.round(rule.ratio);
+    else if (rule.type === 'CASHBACK') cashback += amount * rule.ratio;
+  }
+  return { points, cashback };
+}
+
+// Classify a customer's behavioural segment (spec Req 10.9).
+export function classifySegment(
+  visitsCount: number,
+  pointsBalance: number,
+  lastTxDate: Date
+): 'NEW' | 'REPEAT' | 'HIGH_SPENDER' | 'AT_RISK' {
+  const daysSince = (Date.now() - lastTxDate.getTime()) / (1000 * 60 * 60 * 24);
+  // Lapsed customers (any prior visit, no activity in 30+ days) are checked
+  // FIRST — they need win-back regardless of prior visit count. Previously the
+  // `visits >= 3 → REPEAT` branch ran first, so AT_RISK was effectively
+  // unreachable for anyone who had ever been a repeat customer.
+  if (visitsCount >= 1 && daysSince > 30) return 'AT_RISK';
+  if (visitsCount >= 10 && pointsBalance >= 1000) return 'HIGH_SPENDER';
+  if (visitsCount >= 3) return 'REPEAT';
+  return 'NEW';
+}
+
 export const mockDb = {
-  getMerchant() {
-    return getMockDb().merchant;
+  getMerchants() {
+    return getMockDb().merchants;
   },
 
-  getStores() {
-    return getMockDb().stores;
+  getMerchant(merchantId?: string) {
+    const db = getMockDb();
+    if (merchantId) {
+      return db.merchants.find(m => m.id === merchantId) ?? db.merchants[0];
+    }
+    return db.merchants[0];
+  },
+
+  getStores(merchantId?: string) {
+    const db = getMockDb();
+    if (merchantId) {
+      return db.stores.filter(s => s.merchantId === merchantId);
+    }
+    return db.stores;
+  },
+
+  getStoresForUser(userId: string) {
+    return visibleStoresForUser(getMockDb(), userId);
   },
 
   updateStoreProfile(storeId: string, data: { name: string; address?: string; phone?: string }) {
@@ -336,20 +495,29 @@ export const mockDb = {
     return store;
   },
 
-  getUsers() {
-    return getMockDb().users;
+  getUsers(merchantId?: string) {
+    const db = getMockDb();
+    if (merchantId) {
+      return db.users.filter(u => u.merchantId === merchantId);
+    }
+    return db.users;
   },
 
-  addUser(data: Omit<User, 'id' | 'createdAt' | 'updatedAt' | 'merchantId'>) {
+  addUser(data: { name: string; email: string; role: User['role']; merchantId: string; assignedStoreIds?: string[] }) {
     const db = getMockDb();
+    // Email is globally unique (mirrors the Prisma `@unique` constraint).
+    if (db.users.some(u => u.email.toLowerCase() === data.email.toLowerCase())) {
+      throw new Error('That email is already in use.');
+    }
     const newUser: User = {
       id: `u-${Date.now()}`,
-      merchantId: db.merchant.id,
+      merchantId: data.merchantId,
       name: data.name,
       email: data.email,
       role: data.role,
+      assignedStoreIds: data.assignedStoreIds ?? [],
       createdAt: new Date(),
-      updatedAt: new Date()
+      updatedAt: new Date(),
     };
     db.users.push(newUser);
     return newUser;
@@ -359,6 +527,17 @@ export const mockDb = {
     const db = getMockDb();
     db.users = db.users.filter(u => u.id !== userId);
     return true;
+  },
+
+  updateUser(userId: string, data: { name?: string; role?: User['role']; assignedStoreIds?: string[] }) {
+    const db = getMockDb();
+    const u = db.users.find(x => x.id === userId);
+    if (!u) return null;
+    if (data.name !== undefined) u.name = data.name;
+    if (data.role !== undefined) u.role = data.role;
+    if (data.assignedStoreIds !== undefined) u.assignedStoreIds = data.assignedStoreIds;
+    u.updatedAt = new Date();
+    return u;
   },
 
   getCustomers(storeId?: string) {
@@ -373,18 +552,18 @@ export const mockDb = {
     });
   },
 
-  addCustomer(data: Omit<Customer, 'id' | 'createdAt' | 'updatedAt' | 'segment'>) {
+  addCustomer(data: { name: string; email?: string | null; phone: string; storeId: string }) {
     const db = getMockDb();
     const id = `c-${Date.now()}`;
     const newCust: Customer = {
       id,
       name: data.name,
-      email: data.email,
+      email: data.email ?? null,
       phone: data.phone,
       segment: 'NEW',
       storeId: data.storeId,
       createdAt: new Date(),
-      updatedAt: new Date()
+      updatedAt: new Date(),
     };
     db.customers.push(newCust);
 
@@ -396,11 +575,31 @@ export const mockDb = {
       visitsCount: 1,
       tier: 'BRONZE',
       createdAt: new Date(),
-      updatedAt: new Date()
+      updatedAt: new Date(),
     };
     db.loyaltyAccounts.push(newLoyalty);
 
     return { ...newCust, loyaltyAccount: newLoyalty };
+  },
+
+  updateCustomer(customerId: string, data: { name?: string; email?: string | null; phone?: string }) {
+    const db = getMockDb();
+    const c = db.customers.find(x => x.id === customerId);
+    if (!c) return null;
+    if (data.name !== undefined) c.name = data.name;
+    if (data.email !== undefined) c.email = data.email;
+    if (data.phone !== undefined) c.phone = data.phone;
+    c.updatedAt = new Date();
+    const la = db.loyaltyAccounts.find(l => l.customerId === c.id);
+    return { ...c, loyaltyAccount: la };
+  },
+
+  deleteCustomer(customerId: string): boolean {
+    const db = getMockDb();
+    const before = db.customers.length;
+    db.customers = db.customers.filter(c => c.id !== customerId);
+    db.loyaltyAccounts = db.loyaltyAccounts.filter(l => l.customerId !== customerId);
+    return db.customers.length < before;
   },
 
   getTransactions(storeId?: string) {
@@ -409,7 +608,6 @@ export const mockDb = {
     if (storeId) {
       txs = txs.filter(t => t.storeId === storeId);
     }
-    // Sort transactions by date descending
     return [...txs].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   },
 
@@ -425,7 +623,9 @@ export const mockDb = {
     const txId = `tx-${Date.now()}`;
     const date = new Date();
 
-    const pointsEarned = Math.floor(data.amount / 10);
+    // Points/cashback come from the store's active reward rules, not a fixed formula.
+    const { points: earnedPoints, cashback: earnedCashback } =
+      computeLoyaltyEarnings(db.rewardRules, data.storeId, data.amount);
 
     const tx: Transaction = {
       id: txId,
@@ -434,10 +634,10 @@ export const mockDb = {
       customerName: data.customerName || null,
       amount: data.amount,
       status: data.status || 'COMPLETED',
-      loyaltyPointsEarned: pointsEarned,
+      loyaltyPointsEarned: earnedPoints,
       createdAt: date,
       updatedAt: date,
-      paymentMethods: []
+      paymentMethods: [],
     };
 
     data.paymentMethods.forEach((pm, idx) => {
@@ -446,7 +646,7 @@ export const mockDb = {
         transactionId: txId,
         method: pm.method,
         amount: pm.amount,
-        createdAt: date
+        createdAt: date,
       };
       db.paymentMethods.push(newPm);
       tx.paymentMethods.push(newPm);
@@ -454,38 +654,29 @@ export const mockDb = {
 
     db.transactions.push(tx);
 
-    // If completed and has customer, update loyalty account and visits
     if (tx.status === 'COMPLETED' && tx.customerId) {
       const la = db.loyaltyAccounts.find(l => l.customerId === tx.customerId);
       if (la) {
-        la.pointsBalance += pointsEarned;
+        la.pointsBalance += earnedPoints;
+        la.cashbackBalance += earnedCashback;
         la.visitsCount += 1;
-        // recalculate tier
         if (la.pointsBalance >= 1000) la.tier = 'GOLD';
         else if (la.pointsBalance >= 300) la.tier = 'SILVER';
         else la.tier = 'BRONZE';
         la.updatedAt = date;
-      }
 
-      // Re-evaluate customer segment
-      const cust = db.customers.find(c => c.id === tx.customerId);
-      if (cust && la) {
-        if (la.visitsCount >= 10 && la.pointsBalance >= 1000) {
-          cust.segment = 'HIGH_SPENDER';
-        } else if (la.visitsCount >= 3) {
-          cust.segment = 'REPEAT';
-        } else {
-          cust.segment = 'NEW';
+        const cust = db.customers.find(c => c.id === tx.customerId);
+        if (cust) {
+          cust.segment = classifySegment(la.visitsCount, la.pointsBalance, date);
+          cust.updatedAt = date;
         }
-        cust.updatedAt = date;
       }
     }
 
-    // Update daily summary
     if (tx.status === 'COMPLETED') {
       const dateStr = date.toISOString().split('T')[0];
-      let summary = db.dailySummaries.find(ds => 
-        ds.storeId === data.storeId && 
+      let summary = db.dailySummaries.find(ds =>
+        ds.storeId === data.storeId &&
         ds.date.toISOString().split('T')[0] === dateStr
       );
 
@@ -501,7 +692,7 @@ export const mockDb = {
           cardRevenue: 0,
           repeatCustomerCount: 0,
           createdAt: date,
-          updatedAt: date
+          updatedAt: date,
         };
         db.dailySummaries.push(summary);
       }
@@ -514,8 +705,27 @@ export const mockDb = {
         if (pm.method === 'CARD') summary!.cardRevenue += pm.amount;
       });
 
-      if (tx.customerId && ['c1', 'c2', 'c3', 'c7', 'c10'].includes(tx.customerId)) {
-        summary.repeatCustomerCount += 1;
+      // Count each returning customer AT MOST ONCE per day: they must have a
+      // completed transaction from a previous day AND no earlier completed
+      // transaction already counted today. (Previously any prior completed tx
+      // incremented the count on every visit, so one customer buying 3× in a
+      // day added 3 — a repeat-transaction count, not distinct repeat people.)
+      if (tx.customerId) {
+        const dayStart = new Date(date);
+        dayStart.setHours(0, 0, 0, 0);
+        const priorBeforeToday = db.transactions.some(t =>
+          t.id !== tx.id &&
+          t.customerId === tx.customerId &&
+          t.status === 'COMPLETED' &&
+          t.createdAt < dayStart
+        );
+        const earlierToday = db.transactions.some(t =>
+          t.id !== tx.id &&
+          t.customerId === tx.customerId &&
+          t.status === 'COMPLETED' &&
+          t.createdAt >= dayStart
+        );
+        if (priorBeforeToday && !earlierToday) summary.repeatCustomerCount += 1;
       }
       summary.updatedAt = date;
     }
@@ -537,7 +747,7 @@ export const mockDb = {
     const rule: RewardRule = {
       ...data,
       createdAt: idx >= 0 ? db.rewardRules[idx].createdAt : new Date(),
-      updatedAt: new Date()
+      updatedAt: new Date(),
     };
 
     if (idx >= 0) {
@@ -578,5 +788,22 @@ export const mockDb = {
     const before = db.stores.length;
     db.stores = db.stores.filter((s) => s.id !== storeId);
     return db.stores.length < before;
+  },
+
+  getUserByEmail(email: string) {
+    const db = getMockDb();
+    return db.users.find((u) => u.email.toLowerCase() === email.toLowerCase()) ?? null;
+  },
+
+  createOwnerAccount(data: { email: string; name: string; businessName: string }) {
+    const db = getMockDb();
+    const now = new Date();
+    const merchant: Merchant = { id: `m-${Date.now()}`, name: data.businessName, email: data.email, createdAt: now, updatedAt: now };
+    db.merchants.push(merchant);
+    const store: Store = { id: `store-${Date.now()}`, name: `${data.businessName} — Main`, address: null, phone: null, merchantId: merchant.id, createdAt: now, updatedAt: now };
+    db.stores.push(store);
+    const user: User = { id: `u-${Date.now()}`, email: data.email, name: data.name, role: 'OWNER', merchantId: merchant.id, assignedStoreIds: [], createdAt: now, updatedAt: now };
+    db.users.push(user);
+    return { user, merchant, store };
   },
 };
