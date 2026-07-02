@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useAppStore } from '@/lib/store';
-import { dbService } from '@/lib/db';
+import * as dbService from '@/lib/actions';
 import { 
   Gift, 
   Sparkles, 
@@ -22,6 +22,35 @@ import { formatCurrency } from '@/lib/utils';
 import { cn } from '@/lib/utils';
 import { RewardRuleType } from '@/types';
 
+// Build up to three retention recommendations from the active store's own customers.
+function buildRecommendations(customers: any[]) {
+  const recs: any[] = [];
+  const pick = (seg: string) => customers.find((c) => c.segment === seg);
+
+  const atRisk = pick('AT_RISK');
+  if (atRisk) recs.push({
+    id: `rec-${atRisk.id}`, customerName: atRisk.name, segment: 'AT_RISK',
+    reason: `Hasn't visited recently — ${atRisk.loyaltyAccount?.visitsCount ?? 0} visits on record.`,
+    suggestedAction: 'Send a win-back SMS with a cashback booster code.', claimed: false,
+  });
+
+  const high = pick('HIGH_SPENDER');
+  if (high) recs.push({
+    id: `rec-${high.id}`, customerName: high.name, segment: 'HIGH_SPENDER',
+    reason: `Top spender with ${high.loyaltyAccount?.pointsBalance ?? 0} points earned.`,
+    suggestedAction: 'Invite to a VIP tier with a points multiplier.', claimed: false,
+  });
+
+  const repeat = pick('REPEAT');
+  if (repeat) recs.push({
+    id: `rec-${repeat.id}`, customerName: repeat.name, segment: 'REPEAT',
+    reason: `${repeat.loyaltyAccount?.visitsCount ?? 0} visits — a loyal regular.`,
+    suggestedAction: 'Offer a complimentary voucher to reinforce the habit.', claimed: false,
+  });
+
+  return recs;
+}
+
 export default function LoyaltyPage() {
   const { currentStoreId } = useAppStore();
   const [loading, setLoading] = useState(true);
@@ -40,45 +69,22 @@ export default function LoyaltyPage() {
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Mock recommendations
-  const [recommendations, setRecommendations] = useState([
-    {
-      id: 'rec1',
-      customerName: 'Vihaan Gupta',
-      phone: '9856789014',
-      segment: 'AT_RISK',
-      tier: 'SILVER',
-      reason: 'No transactions in past 40 days (avg. frequency was 12 days).',
-      suggestedAction: 'Send win-back SMS with ₹50 cashback booster code.',
-      claimed: false
-    },
-    {
-      id: 'rec2',
-      customerName: 'Kabir Singh',
-      phone: '9834567892',
-      segment: 'HIGH_SPENDER',
-      tier: 'GOLD',
-      reason: 'Contributed ₹4,200 in past 30 days (Top 2% store revenue).',
-      suggestedAction: 'Invite to "Weekend Gold Circle" for 2x points multiplier.',
-      claimed: false
-    },
-    {
-      id: 'rec3',
-      customerName: 'Ananya Iyer',
-      phone: '9823456781',
-      segment: 'REPEAT',
-      tier: 'SILVER',
-      reason: 'Hit 12 visits milestone today. Points balance is 580.',
-      suggestedAction: 'Offer a complimentary snack voucher (valid for 5 days).',
-      claimed: false
-    }
-  ]);
+  // Recommendations are derived from the ACTIVE store's real customers (no cross-tenant data).
+  const [recommendations, setRecommendations] = useState<any[]>([]);
+
+  // Per-rule toggle state: which rule is mid-save, and any inline save error.
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [toggleErrors, setToggleErrors] = useState<Record<string, string>>({});
 
   const loadRules = async () => {
     setLoading(true);
     try {
-      const data = await dbService.getRewardRules(currentStoreId);
+      const [data, customers] = await Promise.all([
+        dbService.getRewardRules(currentStoreId),
+        dbService.getCustomers(currentStoreId),
+      ]);
       setRules(data);
+      setRecommendations(buildRecommendations(customers));
     } catch (e) {
       console.error(e);
     } finally {
@@ -120,8 +126,16 @@ export default function LoyaltyPage() {
     const ratioNum = parseFloat(ruleRatio);
     const minNum = parseFloat(minPurchase);
 
-    if (!ruleName.trim() || isNaN(ratioNum) || isNaN(minNum)) {
-      setErrorMsg('Please complete all form fields with valid numeric values.');
+    if (!ruleName.trim()) {
+      setErrorMsg('Rule name is required.');
+      return;
+    }
+    if (isNaN(ratioNum) || ratioNum <= 0) {
+      setErrorMsg('Ratio must be a number greater than 0.');
+      return;
+    }
+    if (isNaN(minNum) || minNum < 0) {
+      setErrorMsg('Minimum purchase must be 0 or more.');
       return;
     }
 
@@ -145,14 +159,27 @@ export default function LoyaltyPage() {
   };
 
   const handleToggleActiveStatus = async (rule: any) => {
+    const next = !rule.isActive;
+    // Optimistically flip the toggle and clear any prior error for this rule.
+    setToggleErrors((prev) => {
+      const { [rule.id]: _removed, ...rest } = prev;
+      return rest;
+    });
+    setRules((prev) => prev.map((r) => (r.id === rule.id ? { ...r, isActive: next } : r)));
+    setTogglingId(rule.id);
     try {
-      await dbService.saveRewardRule({
-        ...rule,
-        isActive: !rule.isActive
-      });
-      loadRules();
+      await dbService.saveRewardRule({ ...rule, isActive: next });
     } catch (e) {
-      console.error(e);
+      // Persist failed: revert the toggle and surface an inline error on the card.
+      setRules((prev) =>
+        prev.map((r) => (r.id === rule.id ? { ...r, isActive: rule.isActive } : r))
+      );
+      setToggleErrors((prev) => ({
+        ...prev,
+        [rule.id]: 'Could not update this rule. Please try again.',
+      }));
+    } finally {
+      setTogglingId(null);
     }
   };
 
@@ -199,19 +226,25 @@ export default function LoyaltyPage() {
             </h3>
 
             <div className="space-y-4">
+              {rules.length === 0 && (
+                <div className="text-center py-8 text-xs text-on-surface-variant">
+                  No reward rules yet for this store. Click &quot;New Rule&quot; to create one.
+                </div>
+              )}
               {rules.map((rule) => {
                 const isPoints = rule.type === 'POINTS';
                 const isCashback = rule.type === 'CASHBACK';
                 const isVisit = rule.type === 'VISIT';
 
                 return (
-                  <div 
+                  <div
                     key={rule.id}
                     className={cn(
-                      "p-4 border rounded-xl flex flex-col md:flex-row md:items-center justify-between gap-4 transition-all-custom",
+                      "p-4 border rounded-xl flex flex-col gap-3 transition-all-custom",
                       rule.isActive ? "border-border-light bg-surface-container-lowest" : "border-gray-100 bg-gray-50/50 opacity-60"
                     )}
                   >
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                     <div className="flex items-start gap-3">
                       <div className={cn(
                         "p-2.5 rounded-lg shrink-0",
@@ -242,7 +275,9 @@ export default function LoyaltyPage() {
                     <div className="flex items-center gap-3 self-end md:self-auto shrink-0 font-geist">
                       <button
                         onClick={() => handleToggleActiveStatus(rule)}
-                        className="text-on-surface-variant hover:text-on-surface p-1 cursor-pointer"
+                        disabled={togglingId === rule.id}
+                        title={rule.isActive ? 'Deactivate rule' : 'Activate rule'}
+                        className="text-on-surface-variant hover:text-on-surface p-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         {rule.isActive ? (
                           <ToggleRight className="w-8 h-8 text-primary" />
@@ -250,7 +285,7 @@ export default function LoyaltyPage() {
                           <ToggleLeft className="w-8 h-8 text-gray-400" />
                         )}
                       </button>
-                      
+
                       <button
                         onClick={() => handleEditRuleClick(rule)}
                         className="px-3 py-1.5 border border-border-light hover:bg-surface-container-low text-[10px] font-bold rounded transition-colors cursor-pointer"
@@ -258,6 +293,14 @@ export default function LoyaltyPage() {
                         Edit Rule
                       </button>
                     </div>
+                    </div>
+
+                    {toggleErrors[rule.id] && (
+                      <p className="flex items-center gap-1.5 text-[11px] font-medium text-rose-600">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        {toggleErrors[rule.id]}
+                      </p>
+                    )}
                   </div>
                 );
               })}
@@ -272,6 +315,11 @@ export default function LoyaltyPage() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {recommendations.length === 0 && (
+                <div className="col-span-full text-center py-8 text-xs text-on-surface-variant">
+                  No retention recommendations right now — customer activity looks healthy.
+                </div>
+              )}
               {recommendations.map((rec) => (
                 <div 
                   key={rec.id} 
@@ -450,7 +498,7 @@ export default function LoyaltyPage() {
               <Gift className="w-8 h-8 text-on-surface-variant/40" />
               <p className="font-bold text-on-surface text-[13px]">Configure Loyalty Rates</p>
               <p className="text-[11px] max-w-[200px] mx-auto leading-relaxed">
-                Select an existing rule to adjust ratio multipliers, or click "New Rule" to launch visit-based bonuses or weekend cashbacks.
+                Select an existing rule to adjust ratio multipliers, or click &quot;New Rule&quot; to launch visit-based bonuses or weekend cashbacks.
               </p>
             </div>
           )}

@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useAppStore } from '@/lib/store';
-import { dbService } from '@/lib/db';
+import * as dbService from '@/lib/actions';
 import StatCard from '@/components/ui/stat-card';
 import { 
   IndianRupee, 
@@ -12,7 +12,8 @@ import {
   CreditCard,
   TrendingUp,
   ArrowRight,
-  Sparkles
+  Sparkles,
+  AlertCircle
 } from 'lucide-react';
 import { formatCurrency } from '@/lib/utils';
 import Link from 'next/link';
@@ -35,8 +36,9 @@ import {
 } from 'recharts';
 
 export default function DashboardPage() {
-  const { currentStoreId } = useAppStore();
+  const { currentStoreId, dataVersion } = useAppStore();
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [stats, setStats] = useState<any>({
     totalSales: 0,
     salesTrend: { value: 0, isPositive: true },
@@ -51,23 +53,38 @@ export default function DashboardPage() {
   const [recentTransactions, setRecentTransactions] = useState<any[]>([]);
   const [revenueData, setRevenueData] = useState<any[]>([]);
   const [paymentSplitData, setPaymentSplitData] = useState<any[]>([]);
+  // Retention tips derived from the active store's own customers (no cross-tenant data).
+  const [highSpender, setHighSpender] = useState<any>(null);
+  const [atRiskCust, setAtRiskCust] = useState<any>(null);
 
   useEffect(() => {
     async function loadData() {
       setLoading(true);
+      setError(null);
       try {
         const txs = await dbService.getTransactions(currentStoreId);
         const summaries = await dbService.getDailySummaries(currentStoreId);
+        const customers = await dbService.getCustomers(currentStoreId);
+        setHighSpender(customers.find((c: any) => c.segment === 'HIGH_SPENDER') || null);
+        setAtRiskCust(customers.find((c: any) => c.segment === 'AT_RISK') || null);
         
-        // 1. Calculate KPI values
+        // 1. Calculate KPI values — windowed to the LAST 30 DAYS so the headline
+        //    numbers match their "vs last 30 days" label and the 15-vs-15 trend
+        //    beneath them (previously the headline was a lifetime total, which
+        //    could contradict its own trend).
         const completedTxs = txs.filter(t => t.status === 'COMPLETED');
-        const totalSales = completedTxs.reduce((sum, t) => sum + t.amount, 0);
-        const txCount = completedTxs.length;
+        const NOW = Date.now();
+        const DAY_MS = 86400000;
+        const last30 = completedTxs.filter(
+          t => NOW - new Date(t.createdAt).getTime() < 30 * DAY_MS
+        );
+        const totalSales = last30.reduce((sum, t) => sum + t.amount, 0);
+        const txCount = last30.length;
         const aov = txCount > 0 ? totalSales / txCount : 0;
 
-        // Group transactions by customer to calculate repeat customers
+        // Group transactions by customer to calculate repeat customers (last 30d)
         const customerTxCounts: { [key: string]: number } = {};
-        completedTxs.forEach(t => {
+        last30.forEach(t => {
           if (t.customerId) {
             customerTxCounts[t.customerId] = (customerTxCounts[t.customerId] || 0) + 1;
           }
@@ -76,16 +93,39 @@ export default function DashboardPage() {
         const repeatCustomers = Object.values(customerTxCounts).filter(c => c > 1).length;
         const repeatRate = totalCustomers > 0 ? (repeatCustomers / totalCustomers) * 100 : 0;
 
-        // 2. Mock some realistic B2B SaaS trends comparing this month to last month
+        // 2. Real trends: last 15 days vs the 15 days before that.
+        const now = Date.now();
+        const DAY = 86400000;
+        const inWindow = (t: any, fromDays: number, toDays: number) => {
+          const d = new Date(t.createdAt).getTime();
+          return d >= now - toDays * DAY && d < now - fromDays * DAY;
+        };
+        const recent = completedTxs.filter(t => inWindow(t, 0, 15));
+        const prior = completedTxs.filter(t => inWindow(t, 15, 30));
+        const sum = (arr: any[]) => arr.reduce((s, t) => s + t.amount, 0);
+        const aovOf = (arr: any[]) => (arr.length ? sum(arr) / arr.length : 0);
+        const repeatOf = (arr: any[]) => {
+          const m: { [k: string]: number } = {};
+          arr.forEach(t => { if (t.customerId) m[t.customerId] = (m[t.customerId] || 0) + 1; });
+          const tot = Object.keys(m).length;
+          const rep = Object.values(m).filter(c => c > 1).length;
+          return tot ? (rep / tot) * 100 : 0;
+        };
+        const trend = (cur: number, prev: number) => {
+          if (prev === 0) return { value: cur > 0 ? 100 : 0, isPositive: cur >= 0 };
+          const pct = ((cur - prev) / prev) * 100;
+          return { value: Math.round(Math.abs(pct) * 10) / 10, isPositive: pct >= 0 };
+        };
+
         setStats({
           totalSales,
-          salesTrend: { value: 14.2, isPositive: true },
+          salesTrend: trend(sum(recent), sum(prior)),
           txCount,
-          txTrend: { value: 8.5, isPositive: true },
+          txTrend: trend(recent.length, prior.length),
           aov,
-          aovTrend: { value: 5.3, isPositive: true },
+          aovTrend: trend(aovOf(recent), aovOf(prior)),
           repeatRate,
-          repeatTrend: { value: 2.1, isPositive: true }
+          repeatTrend: trend(repeatOf(recent), repeatOf(prior))
         });
 
         // 3. Format Recent Transactions (top 5)
@@ -120,21 +160,32 @@ export default function DashboardPage() {
           { name: 'Cash', value: cashTotal, percent: totalSplit > 0 ? (cashTotal / totalSplit) * 100 : 0, color: '#64748b' }
         ]);
 
-      } catch (error) {
-        console.error('Failed to load dashboard data:', error);
+      } catch (e) {
+        console.error('Failed to load dashboard data:', e);
+        setError('We could not load dashboard data for this store. Please try again.');
       } finally {
         setLoading(false);
       }
     }
 
     loadData();
-  }, [currentStoreId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentStoreId, dataVersion]);
 
   if (loading) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[60vh] gap-3">
         <div className="w-10 h-10 border-4 border-primary border-t-transparent rounded-full animate-spin" />
         <p className="text-sm text-on-surface-variant font-medium font-geist">Analyzing store performance...</p>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[60vh] gap-3 text-center">
+        <AlertCircle className="w-10 h-10 text-rose-500" />
+        <p className="text-sm font-semibold text-on-surface font-geist">{error}</p>
       </div>
     );
   }
@@ -168,21 +219,21 @@ export default function DashboardPage() {
           title="Transactions"
           value={stats.txCount}
           trend={stats.txTrend}
-          description="completed transactions"
+          description="completed · last 30 days"
           icon={<Receipt className="w-4 h-4" />}
         />
         <StatCard
           title="Avg Order Value"
           value={formatCurrency(stats.aov)}
           trend={stats.aovTrend}
-          description="average ticket size"
+          description="avg ticket · last 30 days"
           icon={<Percent className="w-4 h-4" />}
         />
         <StatCard
           title="Repeat Customers"
           value={`${stats.repeatRate.toFixed(1)}%`}
           trend={stats.repeatTrend}
-          description="loyalty member visits"
+          description="repeat rate · last 30 days"
           icon={<Users className="w-4 h-4" />}
         />
       </div>
@@ -331,19 +382,23 @@ export default function DashboardPage() {
               <div className="p-3 bg-primary/5 rounded-lg border border-primary/10 text-xs">
                 <p className="font-bold text-primary">Reward High Spenders</p>
                 <p className="text-on-surface-variant font-sans mt-1">
-                  Kabir Singh has earned 2100 points! Suggest offering a ₹200 loyalty gift voucher to secure their next visit.
+                  {highSpender
+                    ? `${highSpender.name} has earned ${highSpender.loyaltyAccount?.pointsBalance ?? 0} points — offer a loyalty voucher to secure their next visit.`
+                    : 'No high-spending customers yet — keep rewarding repeat visits to grow them.'}
                 </p>
               </div>
               <div className="p-3 bg-amber-50 rounded-lg border border-amber-100 text-xs">
                 <p className="font-bold text-amber-800">At-Risk Alert</p>
                 <p className="text-on-surface-variant font-sans mt-1">
-                  Vihaan Gupta hasn't visited in 40 days. Trigger a cashback booster campaign to win them back.
+                  {atRiskCust
+                    ? `${atRiskCust.name} hasn't visited recently. Trigger a cashback booster campaign to win them back.`
+                    : 'No at-risk customers right now — retention looks healthy.'}
                 </p>
               </div>
             </div>
           </div>
-          
-          <Link 
+
+          <Link
             href="/loyalty"
             className="w-full text-center mt-5 py-2 border border-primary text-primary hover:bg-primary/5 text-xs font-bold rounded-md transition-all-custom flex items-center justify-center gap-1.5 cursor-pointer"
           >
