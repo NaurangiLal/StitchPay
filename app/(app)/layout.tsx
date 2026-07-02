@@ -6,28 +6,80 @@ import Sidebar from '@/components/layout/sidebar';
 import Navbar from '@/components/layout/navbar';
 import RecordPaymentModal from '@/components/modals/record-payment-modal';
 import { useAppStore } from '@/lib/store';
-import { mockDb } from '@/lib/mockDb';
+import * as dbService from '@/lib/actions';
+import { getCurrentUser } from '@/lib/auth/actions';
+import { createClient } from '@/lib/supabase/client';
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const { isLoggedIn, setStores, stores } = useAppStore();
+  const { isLoggedIn, setStores, setStoreId, setActiveUser, login, logout } = useAppStore();
   const router = useRouter();
 
-  // Auth guard — redirect to login if not signed in
-  useEffect(() => {
-    if (!isLoggedIn) {
-      router.replace('/login');
-    }
-  }, [isLoggedIn, router]);
+  // Verify the real Supabase session on the server, then hydrate client identity.
+  // localStorage is NOT trusted for auth — the server session is the source of truth.
+  const [checking, setChecking] = useState(true);
 
-  // Bootstrap stores from MockDb into Zustand once on mount
   useEffect(() => {
-    if (stores.length === 0) {
-      setStores(mockDb.getStores());
-    }
+    let cancelled = false;
+
+    // Sign out any (possibly orphan) session and return to login.
+    // Called when there's no linked app user — this also breaks a potential
+    // redirect loop: a valid Supabase session that isn't linked to an app User
+    // would otherwise bounce between Proxy (/login→/dashboard) and this layout
+    // (/dashboard→/login) forever, showing a permanent spinner.
+    const bailToLogin = async (reason?: string) => {
+      try {
+        await createClient().auth.signOut();
+      } catch {
+        /* ignore */
+      }
+      logout();
+      if (!cancelled) router.replace(reason ? `/login?reason=${reason}` : '/login');
+    };
+
+    // Safety net: never let the spinner hang indefinitely.
+    const timeout = setTimeout(() => {
+      if (!cancelled && useAppStore.getState().isLoggedIn === false) {
+        void bailToLogin('timeout');
+      }
+    }, 10000);
+
+    (async () => {
+      try {
+        const user = await getCurrentUser();
+        if (cancelled) return;
+
+        if (!user) {
+          // Not signed in, OR signed in as a Supabase account with no matching
+          // app user (e.g. a leftover/unlinked auth user).
+          await bailToLogin('unlinked');
+          return;
+        }
+
+        setActiveUser(user);
+        login(user.id, user.role, user.name);
+
+        const visible = await dbService.getStoresForUser(user.id);
+        if (cancelled) return;
+        setStores(visible);
+        const activeStoreId = useAppStore.getState().currentStoreId;
+        if (visible.length > 0 && !visible.some((s) => s.id === activeStoreId)) {
+          setStoreId(visible[0].id);
+        }
+        setChecking(false);
+      } catch {
+        await bailToLogin();
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timeout);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  if (!isLoggedIn) {
+  if (checking || !isLoggedIn) {
     return (
       <div className="flex items-center justify-center min-h-screen bg-surface-bg">
         <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />

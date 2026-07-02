@@ -1,17 +1,16 @@
 'use client';
 
 import { useAppStore } from '@/lib/store';
-import { mockDb } from '@/lib/mockDb';
-import { 
-  Menu, 
-  PlusCircle, 
-  Store, 
-  User, 
-  ChevronDown, 
-  Bell, 
-  LogOut 
+import { createClient } from '@/lib/supabase/client';
+import {
+  Menu,
+  PlusCircle,
+  Store,
+  ChevronDown,
+  Bell,
+  LogOut,
 } from 'lucide-react';
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { cn } from '@/lib/utils';
 
@@ -20,39 +19,35 @@ interface NavbarProps {
 }
 
 export default function Navbar({ onMobileMenuOpen }: NavbarProps) {
-  const { 
+  const {
     currentStoreId,
-    currentUserId,
     currentUserName,
     currentUserRole,
     stores,
-    setStoreId, 
-    setUserId, 
+    setStoreId,
     setRecordPaymentOpen,
     logout,
   } = useAppStore();
 
   const router = useRouter();
-  const [users, setUsers] = useState<any[]>([]);
   const [isStoreOpen, setIsStoreOpen] = useState(false);
   const [isUserOpen, setIsUserOpen] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
 
-  useEffect(() => {
-    setUsers(mockDb.getUsers());
-  }, []);
+  const activeStore = stores.find((s) => s.id === currentStoreId) || stores[0];
 
-  const activeStore = stores.find(s => s.id === currentStoreId) || stores[0];
-  const activeUser = users.find(u => u.id === currentUserId) || users[0];
-
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    // End the real Supabase session (clears the auth cookie), then reset client state.
+    const supabase = createClient();
+    await supabase.auth.signOut();
     logout();
-    router.push('/login');
+    router.replace('/login');
+    router.refresh();
   };
 
   return (
     <header className="sticky top-0 z-30 flex items-center justify-between h-16 px-4 md:px-6 bg-surface-container-lowest border-b border-border-light shadow-sm">
-      {/* Left side: Hamburger & Active Store Indicator */}
+      {/* Left side: Hamburger, Store switcher */}
       <div className="flex items-center gap-3">
         <button
           onClick={onMobileMenuOpen}
@@ -61,7 +56,7 @@ export default function Navbar({ onMobileMenuOpen }: NavbarProps) {
           <Menu className="w-5 h-5" />
         </button>
 
-        {/* Store Switcher Dropdown */}
+        {/* Store Switcher — scoped to the stores the signed-in user may access. */}
         <div className="relative">
           <button
             onClick={() => setIsStoreOpen(!isStoreOpen)}
@@ -81,6 +76,9 @@ export default function Navbar({ onMobileMenuOpen }: NavbarProps) {
                 <div className="px-3 py-1 text-xs text-on-surface-variant font-medium border-b border-border-light pb-1.5 mb-1.5">
                   Select Active Store
                 </div>
+                {stores.length === 0 && (
+                  <div className="px-3 py-2 text-xs text-on-surface-variant">No stores available.</div>
+                )}
                 {stores.map((store) => (
                   <button
                     key={store.id}
@@ -89,8 +87,8 @@ export default function Navbar({ onMobileMenuOpen }: NavbarProps) {
                       setIsStoreOpen(false);
                     }}
                     className={cn(
-                      "w-full text-left px-3 py-2 text-sm hover:bg-surface-container-low transition-colors flex items-center justify-between",
-                      store.id === currentStoreId ? "text-primary font-medium bg-primary/5" : "text-on-surface"
+                      'w-full text-left px-3 py-2 text-sm hover:bg-surface-container-low transition-colors flex items-center justify-between',
+                      store.id === currentStoreId ? 'text-primary font-medium bg-primary/5' : 'text-on-surface'
                     )}
                   >
                     <span>{store.name}</span>
@@ -103,7 +101,7 @@ export default function Navbar({ onMobileMenuOpen }: NavbarProps) {
         </div>
       </div>
 
-      {/* Right side: CTAs, Notifications, Clerk/NextAuth Swapper */}
+      {/* Right side: CTAs, Notifications, User menu */}
       <div className="flex items-center gap-3">
         {/* Quick CTA: Record Payment */}
         <button
@@ -116,7 +114,7 @@ export default function Navbar({ onMobileMenuOpen }: NavbarProps) {
 
         {/* Notifications Mock */}
         <div className="relative">
-          <button 
+          <button
             onClick={() => setShowNotifications(!showNotifications)}
             className="p-2 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low rounded-full relative cursor-pointer"
           >
@@ -134,11 +132,11 @@ export default function Navbar({ onMobileMenuOpen }: NavbarProps) {
                 <div className="max-h-60 overflow-y-auto">
                   <div className="px-3 py-2.5 hover:bg-surface-container-low border-b border-border-light text-xs text-on-surface">
                     <p className="font-semibold text-primary">Loyalty Recommendation</p>
-                    <p className="text-on-surface-variant mt-0.5">Vihaan Gupta (Silver) is at risk. Send a 10% discount promo.</p>
+                    <p className="text-on-surface-variant mt-0.5">A Silver member is at risk. Send a 10% discount promo.</p>
                   </div>
                   <div className="px-3 py-2.5 hover:bg-surface-container-low border-b border-border-light text-xs text-on-surface">
                     <p className="font-semibold text-teal-600">Daily Goal Achieved</p>
-                    <p className="text-on-surface-variant mt-0.5">Samosa Hub Noida hit target ₹12,000 sales for today!</p>
+                    <p className="text-on-surface-variant mt-0.5">Your store hit its daily sales target!</p>
                   </div>
                 </div>
                 <div className="px-3 py-1.5 text-center text-xs text-primary font-medium hover:underline cursor-pointer">
@@ -149,18 +147,18 @@ export default function Navbar({ onMobileMenuOpen }: NavbarProps) {
           )}
         </div>
 
-        {/* User Switcher (Clerk/NextAuth Mock) */}
+        {/* User menu — signed-in identity + sign out */}
         <div className="relative">
           <button
             onClick={() => setIsUserOpen(!isUserOpen)}
             className="flex items-center gap-1.5 p-1 rounded-full border border-border-light hover:border-primary/50 text-sm font-medium hover:bg-surface-container-low transition-all-custom cursor-pointer"
           >
             <div className="bg-primary/10 text-primary w-8 h-8 rounded-full flex items-center justify-center font-geist font-semibold">
-              {activeUser ? activeUser.name.charAt(0) : 'U'}
+              {currentUserName ? currentUserName.charAt(0) : 'U'}
             </div>
             <span className="hidden md:inline text-xs text-on-surface-variant pr-1 text-left font-geist">
-              <span className="block text-on-surface font-semibold max-w-[80px] truncate">{currentUserName || (activeUser ? activeUser.name : 'User')}</span>
-              <span className="block text-[10px] text-gray-500 leading-none">{currentUserRole || (activeUser ? activeUser.role : 'Staff')}</span>
+              <span className="block text-on-surface font-semibold max-w-[80px] truncate">{currentUserName || 'User'}</span>
+              <span className="block text-[10px] text-gray-500 leading-none">{currentUserRole || 'Staff'}</span>
             </span>
             <ChevronDown className="w-3.5 h-3.5 text-on-surface-variant hidden md:block" />
           </button>
@@ -169,41 +167,17 @@ export default function Navbar({ onMobileMenuOpen }: NavbarProps) {
             <>
               <div className="fixed inset-0 z-40" onClick={() => setIsUserOpen(false)} />
               <div className="absolute right-0 mt-1.5 w-56 rounded-md border border-border-light bg-surface-container-lowest shadow-lg z-50 py-1 font-geist">
-                <div className="px-3 py-1.5 text-xs text-on-surface-variant font-medium border-b border-border-light pb-2 mb-1.5">
-                  <p className="text-on-surface font-semibold">{activeUser?.name}</p>
-                  <p className="text-[10px] text-gray-500 mt-0.5">{activeUser?.email}</p>
+                <div className="px-3 py-2 border-b border-border-light">
+                  <span className="block text-sm font-semibold text-on-surface truncate">{currentUserName || 'User'}</span>
+                  <span className="block text-[10px] text-gray-500 uppercase tracking-wider">{currentUserRole || 'Staff'}</span>
                 </div>
-                <div className="px-3 py-1 text-[10px] text-primary font-bold uppercase tracking-wider mb-1">
-                  Switch User Session
-                </div>
-                {users.map((user) => (
-                  <button
-                    key={user.id}
-                    onClick={() => {
-                      setUserId(user.id);
-                      setIsUserOpen(false);
-                    }}
-                    className={cn(
-                      "w-full text-left px-3 py-2 text-xs hover:bg-surface-container-low transition-colors flex items-center justify-between",
-                      user.id === currentUserId ? "text-primary font-medium bg-primary/5" : "text-on-surface"
-                    )}
-                  >
-                    <div>
-                      <span className="block">{user.name}</span>
-                      <span className="block text-[9px] text-gray-500">{user.role}</span>
-                    </div>
-                    {user.id === currentUserId && <span className="w-1.5 h-1.5 rounded-full bg-primary" />}
-                  </button>
-                ))}
-                <div className="border-t border-border-light mt-1.5 pt-1">
-                  <button
-                    onClick={handleLogout}
-                    className="w-full text-left px-3 py-2 text-xs text-rose-600 hover:bg-rose-50 flex items-center gap-2"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>Sign Out</span>
-                  </button>
-                </div>
+                <button
+                  onClick={handleLogout}
+                  className="w-full text-left px-3 py-2 mt-1 text-xs text-rose-600 hover:bg-rose-50 flex items-center gap-2 cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Sign Out</span>
+                </button>
               </div>
             </>
           )}

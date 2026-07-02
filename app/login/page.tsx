@@ -1,36 +1,40 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAppStore } from '@/lib/store';
+import { createClient } from '@/lib/supabase/client';
 import { CreditCard, Eye, EyeOff, ShieldCheck, User } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
-// Hardcoded demo accounts
+// Demo accounts map to the seeded app users, each backed by a real Supabase Auth
+// account. Two merchants are included so data isolation is visible from login.
+// All share the same demo password (set during provisioning).
+const DEMO_PASSWORD = 'stitchpay123';
 const DEMO_ACCOUNTS = [
   {
-    id: 'u1-owner',
-    email: 'admin@stitchpay.com',
-    password: 'admin123',
-    name: 'Shivansh Shaurya',
+    email: 'shivansh@shauryafinance.com',
     role: 'OWNER' as const,
-    label: 'Admin',
-    description: 'Full access — can add/remove stores, manage staff, configure integrations.',
+    label: 'Owner · Shaurya',
+    description: 'Merchant A owner — sees all Shaurya Finance stores, staff, and settings.',
   },
   {
-    id: 'u3-cashier',
-    email: 'user@stitchpay.com',
-    password: 'user123',
-    name: 'Priya Patel',
+    email: 'priya@shauryafinance.com',
     role: 'CASHIER' as const,
-    label: 'Staff User',
-    description: 'Standard access — record payments, view dashboard, manage customers.',
+    label: 'Cashier · Shaurya',
+    description: 'Merchant A cashier — restricted to assigned store only.',
+  },
+  {
+    email: 'neha@vermaretail.com',
+    role: 'OWNER' as const,
+    label: 'Owner · Verma',
+    description: 'Merchant B owner — sees only Verma Retail stores and data.',
   },
 ];
 
 export default function LoginPage() {
   const router = useRouter();
-  const { login } = useAppStore();
+  const { logout } = useAppStore();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -38,30 +42,50 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
+  // Surface why the app bounced back to login (e.g. a Supabase session that
+  // isn't linked to a StitchPay merchant account, which otherwise loops).
+  useEffect(() => {
+    const reason = new URLSearchParams(window.location.search).get('reason');
+    if (reason === 'unlinked') {
+      setError('That account isn’t linked to a StitchPay merchant. Sign in with one of the demo accounts below.');
+    } else if (reason === 'timeout') {
+      setError('Your session could not be verified. Please sign in again.');
+    }
+  }, []);
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setIsLoading(true);
 
-    await new Promise((r) => setTimeout(r, 400)); // brief UX delay
+    // Clear any stale client identity before establishing a real session.
+    logout();
 
-    const account = DEMO_ACCOUNTS.find(
-      (a) => a.email === email.trim().toLowerCase() && a.password === password
-    );
+    const supabase = createClient();
+    const { error: signInError } = await supabase.auth.signInWithPassword({
+      email: email.trim().toLowerCase(),
+      password,
+    });
 
-    if (!account) {
-      setError('Invalid email or password. Try the demo credentials below.');
+    if (signInError) {
+      setError(
+        signInError.message === 'Invalid login credentials'
+          ? 'Invalid email or password. Try the demo credentials below.'
+          : signInError.message
+      );
       setIsLoading(false);
       return;
     }
 
-    login(account.id, account.role, account.name);
+    // Session cookie is now set. The app layout hydrates identity from the
+    // server session; refresh so the Proxy/server sees the new cookie.
     router.replace('/dashboard');
+    router.refresh();
   };
 
-  const handleQuickLogin = (account: typeof DEMO_ACCOUNTS[0]) => {
+  const handleQuickLogin = (account: (typeof DEMO_ACCOUNTS)[0]) => {
     setEmail(account.email);
-    setPassword(account.password);
+    setPassword(DEMO_PASSWORD);
     setError(null);
   };
 
@@ -94,7 +118,7 @@ export default function LoginPage() {
               <input
                 type="email"
                 required
-                placeholder="e.g. admin@stitchpay.com"
+                placeholder="e.g. shivansh@shauryafinance.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 className="w-full h-10 px-3 bg-surface-container-low border border-border-light rounded-md text-sm focus:border-primary focus:ring-1 focus:ring-primary/10 outline-none font-sans"
@@ -142,7 +166,7 @@ export default function LoginPage() {
           <div className="grid grid-cols-2 gap-3">
             {DEMO_ACCOUNTS.map((account) => (
               <button
-                key={account.id}
+                key={account.email}
                 type="button"
                 onClick={() => handleQuickLogin(account)}
                 className={cn(
@@ -167,7 +191,7 @@ export default function LoginPage() {
                 <p className="text-[10px] text-on-surface-variant font-sans leading-relaxed">{account.description}</p>
                 <div className="mt-2 space-y-0.5">
                   <p className="text-[10px] font-mono text-on-surface">{account.email}</p>
-                  <p className="text-[10px] font-mono text-on-surface-variant">{account.password}</p>
+                  <p className="text-[10px] font-mono text-on-surface-variant">{DEMO_PASSWORD}</p>
                 </div>
               </button>
             ))}
