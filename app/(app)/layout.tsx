@@ -61,9 +61,18 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
         const visible = await dbService.getStoresForUser(user.id);
         if (cancelled) return;
+
+        // A brand-new merchant has no stores yet — onboarding is mandatory before
+        // the app is usable, so route them there (they can't reach the dashboard
+        // until they've created a store).
+        if (visible.length === 0) {
+          if (!cancelled) router.replace('/onboarding');
+          return;
+        }
+
         setStores(visible);
         const activeStoreId = useAppStore.getState().currentStoreId;
-        if (visible.length > 0 && !visible.some((s) => s.id === activeStoreId)) {
+        if (!visible.some((s) => s.id === activeStoreId)) {
           setStoreId(visible[0].id);
         }
         setChecking(false);
