@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useAppStore } from '@/lib/store';
 import * as dbService from '@/lib/actions';
+import { getCached, swrFetch } from '@/lib/data-cache';
 import StatCard from '@/components/ui/stat-card';
 import { 
   IndianRupee, 
@@ -58,18 +59,16 @@ export default function DashboardPage() {
   const [atRiskCust, setAtRiskCust] = useState<any>(null);
 
   useEffect(() => {
-    async function loadData() {
-      setLoading(true);
-      setError(null);
-      try {
-        const [txs, summaries, customers] = await Promise.all([
-          dbService.getTransactions(currentStoreId),
-          dbService.getDailySummaries(currentStoreId),
-          dbService.getCustomers(currentStoreId),
-        ]);
+    let cancelled = false;
+    const txKey = `transactions:${currentStoreId}`;
+    const summariesKey = `dailySummaries:${currentStoreId}`;
+    const customersKey = `customers:${currentStoreId}`;
+
+    // Derive every dashboard stat from the three raw datasets (cached or fresh).
+    function applyData(txs: any[], summaries: any[], customers: any[]) {
         setHighSpender(customers.find((c: any) => c.segment === 'HIGH_SPENDER') || null);
         setAtRiskCust(customers.find((c: any) => c.segment === 'AT_RISK') || null);
-        
+
         // 1. Calculate KPI values — windowed to the LAST 30 DAYS so the headline
         //    numbers match their "vs last 30 days" label and the 15-vs-15 trend
         //    beneath them (previously the headline was a lifetime total, which
@@ -147,7 +146,7 @@ export default function DashboardPage() {
         let cardTotal = 0;
 
         completedTxs.forEach(t => {
-          t.paymentMethods.forEach(pm => {
+          t.paymentMethods.forEach((pm: any) => {
             if (pm.method === 'UPI') upiTotal += pm.amount;
             if (pm.method === 'CASH') cashTotal += pm.amount;
             if (pm.method === 'CARD') cardTotal += pm.amount;
@@ -161,16 +160,44 @@ export default function DashboardPage() {
           { name: 'Card', value: cardTotal, percent: totalSplit > 0 ? (cardTotal / totalSplit) * 100 : 0, color: '#0284c7' },
           { name: 'Cash', value: cashTotal, percent: totalSplit > 0 ? (cashTotal / totalSplit) * 100 : 0, color: '#64748b' }
         ]);
+    }
 
+    // Serve a warm cache instantly (no spinner), then revalidate in the background.
+    const cachedTxs = getCached<any[]>(txKey);
+    const cachedSummaries = getCached<any[]>(summariesKey);
+    const cachedCustomers = getCached<any[]>(customersKey);
+    if (cachedTxs && cachedSummaries && cachedCustomers) {
+      applyData(cachedTxs, cachedSummaries, cachedCustomers);
+      setLoading(false);
+      setError(null);
+    } else {
+      setLoading(true);
+      setError(null);
+    }
+
+    async function loadData() {
+      try {
+        const [txs, summaries, customers] = await Promise.all([
+          swrFetch(txKey, () => dbService.getTransactions(currentStoreId)),
+          swrFetch(summariesKey, () => dbService.getDailySummaries(currentStoreId)),
+          swrFetch(customersKey, () => dbService.getCustomers(currentStoreId)),
+        ]);
+        if (cancelled) return; // a newer effect run (store switch) owns the UI now
+        applyData(txs, summaries, customers);
       } catch (e) {
+        if (cancelled) return;
         console.error('Failed to load dashboard data:', e);
-        setError('We could not load dashboard data for this store. Please try again.');
+        // Only show the error screen on a cold load — if the warm cache already
+        // painted, a failed background revalidate should not replace good data.
+        const servedFromCache = cachedTxs && cachedSummaries && cachedCustomers;
+        if (!servedFromCache) setError('We could not load dashboard data for this store. Please try again.');
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
 
     loadData();
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentStoreId, dataVersion]);
 

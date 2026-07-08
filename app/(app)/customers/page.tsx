@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useAppStore } from '@/lib/store';
 import * as dbService from '@/lib/actions';
+import { getCached, swrFetch, invalidate } from '@/lib/data-cache';
 import { 
   Search, 
   UserPlus, 
@@ -39,23 +40,64 @@ export default function CustomersPage() {
   const [newEmail, setNewEmail] = useState('');
   const [submitError, setSubmitError] = useState<string | null>(null);
 
+  // Refetch after a local write (add/edit/delete): drop this store's cached list
+  // first so swrFetch can't dedupe into a request started before the write.
   const loadCustomers = async () => {
+    // Capture the store at call time — if the user switches stores while this
+    // fetch is in flight, the newer effect run owns the UI and this response
+    // must not paint another store's rows.
+    const storeId = currentStoreId;
     setLoading(true);
     setError(null);
+    invalidate(`customers:${storeId}`);
     try {
-      const data = await dbService.getCustomers(currentStoreId);
+      const data = await swrFetch(`customers:${storeId}`, () => dbService.getCustomers(storeId));
+      if (useAppStore.getState().currentStoreId !== storeId) return;
       setCustomers(data);
       setFilteredCustomers(data);
     } catch (e) {
+      if (useAppStore.getState().currentStoreId !== storeId) return;
       console.error(e);
       setError('We could not load customers for this store. Please try again.');
     } finally {
-      setLoading(false);
+      if (useAppStore.getState().currentStoreId === storeId) setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadCustomers();
+    let cancelled = false;
+    const customersKey = `customers:${currentStoreId}`;
+
+    // Serve a warm cache instantly (no spinner), then revalidate in the background.
+    const cached = getCached<any[]>(customersKey);
+    if (cached) {
+      setCustomers(cached);
+      setFilteredCustomers(cached);
+      setLoading(false);
+      setError(null);
+    } else {
+      setLoading(true);
+      setError(null);
+    }
+
+    (async () => {
+      try {
+        const data = await swrFetch(customersKey, () => dbService.getCustomers(currentStoreId));
+        if (cancelled) return; // a newer effect run (store switch) owns the UI now
+        setCustomers(data);
+        setFilteredCustomers(data);
+      } catch (e) {
+        if (cancelled) return;
+        console.error(e);
+        // Only show the error screen on a cold load — if the warm cache already
+        // painted, a failed background revalidate should not replace good data.
+        if (!cached) setError('We could not load customers for this store. Please try again.');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentStoreId, dataVersion]);
 

@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useAppStore } from '@/lib/store';
 import * as dbService from '@/lib/actions';
+import { getCached, swrFetch, invalidate } from '@/lib/data-cache';
 import { 
   Gift, 
   Sparkles, 
@@ -52,7 +53,9 @@ function buildRecommendations(customers: any[]) {
 }
 
 export default function LoyaltyPage() {
-  const { currentStoreId } = useAppStore();
+  // dataVersion: recording a payment changes customer segments/visits, which
+  // feed this page's recommendations — refetch when a write happens.
+  const { currentStoreId, dataVersion } = useAppStore();
   const [loading, setLoading] = useState(true);
 
   // Active Rules
@@ -76,25 +79,64 @@ export default function LoyaltyPage() {
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [toggleErrors, setToggleErrors] = useState<Record<string, string>>({});
 
+  // Refetch after a local write (rule saved): drop this store's cached rules
+  // first so swrFetch can't dedupe into a request started before the write.
   const loadRules = async () => {
+    // Capture the store at call time — a late response after a store switch
+    // must not paint another store's rules (the newer effect run owns the UI).
+    const storeId = currentStoreId;
     setLoading(true);
+    invalidate(`rewardRules:${storeId}`);
     try {
       const [data, customers] = await Promise.all([
-        dbService.getRewardRules(currentStoreId),
-        dbService.getCustomers(currentStoreId),
+        swrFetch(`rewardRules:${storeId}`, () => dbService.getRewardRules(storeId)),
+        swrFetch(`customers:${storeId}`, () => dbService.getCustomers(storeId)),
       ]);
+      if (useAppStore.getState().currentStoreId !== storeId) return;
       setRules(data);
       setRecommendations(buildRecommendations(customers));
     } catch (e) {
       console.error(e);
     } finally {
-      setLoading(false);
+      if (useAppStore.getState().currentStoreId === storeId) setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadRules();
-  }, [currentStoreId]);
+    let cancelled = false;
+    const rulesKey = `rewardRules:${currentStoreId}`;
+    const customersKey = `customers:${currentStoreId}`;
+
+    // Serve a warm cache instantly (no spinner), then revalidate in the background.
+    const cachedRules = getCached<any[]>(rulesKey);
+    const cachedCustomers = getCached<any[]>(customersKey);
+    if (cachedRules && cachedCustomers) {
+      setRules(cachedRules);
+      setRecommendations(buildRecommendations(cachedCustomers));
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+
+    (async () => {
+      try {
+        const [data, customers] = await Promise.all([
+          swrFetch(rulesKey, () => dbService.getRewardRules(currentStoreId)),
+          swrFetch(customersKey, () => dbService.getCustomers(currentStoreId)),
+        ]);
+        if (cancelled) return; // a newer effect run (store switch) owns the UI now
+        setRules(data);
+        setRecommendations(buildRecommendations(customers));
+      } catch (e) {
+        if (!cancelled) console.error(e);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentStoreId, dataVersion]);
 
   const handleEditRuleClick = (rule: any) => {
     setEditingRule(rule);
@@ -169,6 +211,8 @@ export default function LoyaltyPage() {
     setTogglingId(rule.id);
     try {
       await dbService.saveRewardRule({ ...rule, isActive: next });
+      // The cached rules list is now stale — drop it so the next read is fresh.
+      invalidate(`rewardRules:${currentStoreId}`);
     } catch (e) {
       // Persist failed: revert the toggle and surface an inline error on the card.
       setRules((prev) =>
