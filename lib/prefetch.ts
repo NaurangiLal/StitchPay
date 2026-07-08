@@ -37,3 +37,36 @@ export function prefetchRouteData(href: string, storeId: string): void {
     swrFetch(key, () => fn(storeId)).catch(() => {});
   }
 }
+
+/**
+ * Post-login warm-up: once the dashboard has its own data on screen, quietly
+ * warm whatever a user is likely to visit next that ISN'T already covered by
+ * the dashboard's own fetch. The dashboard already loads `transactions`,
+ * `dailySummaries`, and `customers` — which means `/transactions`, `/reports`,
+ * and `/customers` are already fully warm the moment the dashboard renders;
+ * prefetching them again would be a no-op (getCached would just skip them).
+ * The one genuinely uncovered dataset is Loyalty's `rewardRules`, so that's
+ * the real target here (its `customers` fetcher is a harmless no-op skip).
+ * Runs during browser idle time so this never competes with the dashboard's
+ * own render or the user's interactions. Falls back to a `setTimeout` where
+ * `requestIdleCallback` isn't available (Safari and some other environments).
+ * Returns a cancel function so a callback tied to a store/session that's
+ * already gone (store switch, unmount) never fires — mirrors the
+ * timer-cleanup pattern in components/layout/sidebar.tsx, even though
+ * prefetchRouteData's own `.catch` already makes a stray call harmless.
+ */
+export function warmAdjacentRoutes(storeId: string): () => void {
+  if (!storeId) return () => {};
+
+  const run = () => {
+    prefetchRouteData('/loyalty', storeId);
+  };
+
+  if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+    const handle = window.requestIdleCallback(run, { timeout: 2000 });
+    return () => window.cancelIdleCallback(handle);
+  }
+
+  const handle = setTimeout(run, 1000);
+  return () => clearTimeout(handle);
+}

@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useAppStore } from '@/lib/store';
 import * as dbService from '@/lib/actions';
 import { getCached, swrFetch } from '@/lib/data-cache';
+import { warmAdjacentRoutes } from '@/lib/prefetch';
 import StatCard from '@/components/ui/stat-card';
 import { 
   IndianRupee, 
@@ -60,6 +61,7 @@ export default function DashboardPage() {
 
   useEffect(() => {
     let cancelled = false;
+    let cancelWarmUp: (() => void) | null = null;
     const txKey = `transactions:${currentStoreId}`;
     const summariesKey = `dailySummaries:${currentStoreId}`;
     const customersKey = `customers:${currentStoreId}`;
@@ -184,6 +186,10 @@ export default function DashboardPage() {
         ]);
         if (cancelled) return; // a newer effect run (store switch) owns the UI now
         applyData(txs, summaries, customers);
+        // Data has landed — quietly warm the pages the user is most likely to
+        // visit next, at idle-time/low priority so it never competes with
+        // this render or the user's interactions.
+        cancelWarmUp = warmAdjacentRoutes(currentStoreId);
       } catch (e) {
         if (cancelled) return;
         console.error('Failed to load dashboard data:', e);
@@ -197,7 +203,7 @@ export default function DashboardPage() {
     }
 
     loadData();
-    return () => { cancelled = true; };
+    return () => { cancelled = true; cancelWarmUp?.(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentStoreId, dataVersion]);
 
