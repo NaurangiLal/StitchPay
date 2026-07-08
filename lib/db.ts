@@ -2,11 +2,25 @@ import { PrismaClient } from '@prisma/client';
 import { mockDb, computeLoyaltyEarnings, classifySegment } from './mockDb';
 import { Store } from '../types';
 
+// Reuse a single PrismaClient across Hot Module Reloads in dev.
+//
+// Without this, every dev-mode edit re-evaluates this module, and each
+// `new PrismaClient()` opens its OWN connection pool against Supabase's
+// pooler — orphaned pools pile up across a long dev session (this project has
+// had dozens of edits) and queue every query behind pool contention. That's
+// what was producing 2-3s per Server Action call: connections were queueing,
+// not the queries themselves being slow. Standard Prisma-recommended fix:
+// stash the client on `globalThis` so HMR reuses it instead of recreating it.
+const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
+
 let prisma: PrismaClient | null = null;
 
 try {
   if (process.env.DATABASE_URL) {
-    prisma = new PrismaClient();
+    prisma = globalForPrisma.prisma ?? new PrismaClient();
+    if (process.env.NODE_ENV !== 'production') {
+      globalForPrisma.prisma = prisma;
+    }
   }
 } catch (e) {
   console.warn('PrismaClient failed to initialize, using mock database fallback.', e);

@@ -62,8 +62,13 @@ export default function OnboardingPage() {
         phone: phone.trim() || null,
         merchantId: '',
       });
-      router.replace('/dashboard');
-      router.refresh();
+      // Hard navigation (not router.replace): the (app) layout's auth/store
+      // check runs once per mount (useEffect with an empty dep array). A soft
+      // client-side transition can land back on a previously-visited /dashboard
+      // instance without that effect re-running, leaving the loading spinner
+      // stuck until a manual refresh. A full navigation guarantees a fresh
+      // mount, so the newly-created store is picked up immediately.
+      window.location.href = '/dashboard';
     } catch (err) {
       setError((err as Error)?.message || 'Could not create the store. Please try again.');
       setSaving(false);

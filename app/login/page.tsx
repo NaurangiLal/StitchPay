@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
 import { useAppStore } from '@/lib/store';
 import { createClient } from '@/lib/supabase/client';
 import { signUpMerchant } from '@/lib/auth/signup';
@@ -35,7 +34,6 @@ const DEMO_ACCOUNTS = [
 type Mode = 'signin' | 'signup' | 'forgot';
 
 export default function LoginPage() {
-  const router = useRouter();
   const { logout } = useAppStore();
 
   const [mode, setMode] = useState<Mode>('signin');
@@ -92,8 +90,10 @@ export default function LoginPage() {
       return;
     }
 
-    router.replace('/dashboard');
-    router.refresh();
+    // Hard navigation: guarantees the (app) layout mounts fresh and its
+    // once-per-mount auth/store check re-runs (a soft router.replace can reuse
+    // a stale instance — see the note in onboarding/page.tsx).
+    window.location.href = '/dashboard';
   };
 
   // ── Create account (instant admin-create → sign in → onboarding) ──
@@ -125,8 +125,8 @@ export default function LoginPage() {
       return;
     }
 
-    router.replace('/onboarding');
-    router.refresh();
+    // Hard navigation — see the note above handleLogin's redirect.
+    window.location.href = '/onboarding';
   };
 
   // ── Forgot password (email a reset link) ──

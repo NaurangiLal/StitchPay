@@ -62,9 +62,11 @@ export default function DashboardPage() {
       setLoading(true);
       setError(null);
       try {
-        const txs = await dbService.getTransactions(currentStoreId);
-        const summaries = await dbService.getDailySummaries(currentStoreId);
-        const customers = await dbService.getCustomers(currentStoreId);
+        const [txs, summaries, customers] = await Promise.all([
+          dbService.getTransactions(currentStoreId),
+          dbService.getDailySummaries(currentStoreId),
+          dbService.getCustomers(currentStoreId),
+        ]);
         setHighSpender(customers.find((c: any) => c.segment === 'HIGH_SPENDER') || null);
         setAtRiskCust(customers.find((c: any) => c.segment === 'AT_RISK') || null);
         

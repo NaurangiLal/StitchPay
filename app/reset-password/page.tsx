@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { CreditCard, Eye, EyeOff, KeyRound } from 'lucide-react';
 
@@ -9,7 +8,6 @@ import { CreditCard, Eye, EyeOff, KeyRound } from 'lucide-react';
 // /auth/callback (establishes a recovery session) then here. The Proxy protects
 // this route, so arriving without a session bounces to /login.
 export default function ResetPasswordPage() {
-  const router = useRouter();
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [show, setShow] = useState(false);
@@ -41,8 +39,8 @@ export default function ResetPasswordPage() {
       return;
     }
 
-    router.replace('/dashboard');
-    router.refresh();
+    // Hard navigation — see the note in onboarding/page.tsx for why.
+    window.location.href = '/dashboard';
   };
 
   return (
