@@ -200,12 +200,20 @@ export const dbService = {
     );
   },
 
-  async getCustomers(storeId?: string) {
+  async getCustomers(storeId?: string, scope?: { merchantId: string }) {
     return dbOp(
       'getCustomers',
       async () => {
+        // Fold the merchant-ownership check into the data query (see storeReadScope).
+        const where = storeId
+          ? scope
+            ? { storeId, store: { merchantId: scope.merchantId } }
+            : { storeId }
+          : scope
+            ? { store: { merchantId: scope.merchantId } }
+            : undefined;
         const customers = await prisma!.customer.findMany({
-          where: storeId ? { storeId } : undefined,
+          where,
           include: {
             loyaltyAccount: true,
             // Latest completed transaction — used to recompute the segment at
@@ -275,12 +283,20 @@ export const dbService = {
     );
   },
 
-  async getTransactions(storeId?: string) {
+  async getTransactions(storeId?: string, scope?: { merchantId: string }) {
     return dbOp(
       'getTransactions',
       async () => {
+        // Fold the merchant-ownership check into the data query (see storeReadScope).
+        const where = storeId
+          ? scope
+            ? { storeId, store: { merchantId: scope.merchantId } }
+            : { storeId }
+          : scope
+            ? { store: { merchantId: scope.merchantId } }
+            : undefined;
         const txs = await prisma!.transaction.findMany({
-          where: storeId ? { storeId } : undefined,
+          where,
           include: {
             paymentMethods: true,
             customer: { select: { name: true } },
@@ -439,10 +455,18 @@ export const dbService = {
     );
   },
 
-  async getRewardRules(storeId?: string) {
+  async getRewardRules(storeId?: string, scope?: { merchantId: string }) {
+    // Fold the merchant-ownership check into the data query (see storeReadScope).
+    const where = storeId
+      ? scope
+        ? { storeId, store: { merchantId: scope.merchantId } }
+        : { storeId }
+      : scope
+        ? { store: { merchantId: scope.merchantId } }
+        : undefined;
     return dbOp(
       'getRewardRules',
-      () => prisma!.rewardRule.findMany({ where: storeId ? { storeId } : undefined }),
+      () => prisma!.rewardRule.findMany({ where }),
       () => mockDb.getRewardRules(storeId)
     );
   },
@@ -482,12 +506,20 @@ export const dbService = {
     );
   },
 
-  async getDailySummaries(storeId?: string) {
+  async getDailySummaries(storeId?: string, scope?: { merchantId: string }) {
+    // Fold the merchant-ownership check into the data query (see storeReadScope).
+    const where = storeId
+      ? scope
+        ? { storeId, store: { merchantId: scope.merchantId } }
+        : { storeId }
+      : scope
+        ? { store: { merchantId: scope.merchantId } }
+        : undefined;
     return dbOp(
       'getDailySummaries',
       () =>
         prisma!.dailySummary.findMany({
-          where: storeId ? { storeId } : undefined,
+          where,
           orderBy: { date: 'asc' },
         }),
       () => mockDb.getDailySummaries(storeId)

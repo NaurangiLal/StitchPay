@@ -54,6 +54,22 @@ export async function accessibleStoreIds(user: User): Promise<string[]> {
   return user.assignedStoreIds;
 }
 
+/**
+ * In-memory (zero-query) authorization for a store-scoped READ.
+ * Returns the merchant scope to fold into the data query.
+ * Throws if a staff member with explicit store assignments requests a store
+ * outside them — the merchantId constraint alone would NOT catch this, because
+ * a sibling store in the same merchant would still satisfy it.
+ */
+export function storeReadScope(user: User, storeId: string): { merchantId: string } {
+  const assigned = user.assignedStoreIds ?? [];
+  const restrictedToAssigned = user.role !== 'OWNER' && assigned.length > 0;
+  if (restrictedToAssigned && !assigned.includes(storeId)) {
+    throw new Error('Not authorized for this store.');
+  }
+  return { merchantId: user.merchantId };
+}
+
 /** Throws unless `storeId` is one the user may access. */
 export async function assertStoreAccess(user: User, storeId: string): Promise<void> {
   const ids = await accessibleStoreIds(user);
