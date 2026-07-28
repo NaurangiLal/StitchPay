@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useAppStore } from '@/lib/store';
 import * as dbService from '@/lib/actions';
+import { getCached, swrFetch } from '@/lib/data-cache';
 import { 
   Search, 
   Filter, 
@@ -34,21 +35,39 @@ export default function TransactionsPage() {
   const [selectedTx, setSelectedTx] = useState<any | null>(null);
 
   useEffect(() => {
-    async function loadTransactions() {
+    let cancelled = false;
+    const txKey = `transactions:${currentStoreId}`;
+
+    // Serve a warm cache instantly (no spinner), then revalidate in the background.
+    const cached = getCached<any[]>(txKey);
+    if (cached) {
+      setAllTransactions(cached);
+      setFilteredTransactions(cached);
+      setLoading(false);
+      setError(null);
+    } else {
       setLoading(true);
       setError(null);
+    }
+
+    async function loadTransactions() {
       try {
-        const txs = await dbService.getTransactions(currentStoreId);
+        const txs = await swrFetch(txKey, () => dbService.getTransactions(currentStoreId));
+        if (cancelled) return; // a newer effect run (store switch) owns the UI now
         setAllTransactions(txs);
         setFilteredTransactions(txs);
       } catch (e) {
+        if (cancelled) return;
         console.error('Failed to load transactions:', e);
-        setError('We could not load transactions for this store. Please try again.');
+        // Only show the error screen on a cold load — if the warm cache already
+        // painted, a failed background revalidate should not replace good data.
+        if (!cached) setError('We could not load transactions for this store. Please try again.');
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
     loadTransactions();
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentStoreId, dataVersion]);
 

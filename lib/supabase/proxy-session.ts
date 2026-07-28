@@ -5,7 +5,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 // DEFAULT. This allowlist approach means a newly added route is protected unless
 // it is explicitly made public here (safer than maintaining a list of protected
 // prefixes, where forgetting to add a new route silently leaves it open).
-const PUBLIC_ROUTES = ['/', '/login'];
+const PUBLIC_ROUTES = ['/', '/login', '/auth/callback'];
 
 /**
  * Refreshes the Supabase auth session cookie on every matched request and

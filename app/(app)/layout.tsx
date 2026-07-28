@@ -46,9 +46,20 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
     (async () => {
       try {
-        const user = await getCurrentUser();
+        // getStoresForUser resolves the acting user from the session server-side
+        // (it ignores the id argument), so this doesn't need to wait on
+        // getCurrentUser() first — running both in parallel shaves a full
+        // round-trip off every page's initial load. allSettled (not all): an
+        // unlinked session makes getStoresForUser reject too, and that's the
+        // same case the `!user` branch below already handles specifically —
+        // a plain Promise.all would let that rejection skip past it.
+        const [userResult, storesResult] = await Promise.allSettled([
+          getCurrentUser(),
+          dbService.getStoresForUser(''),
+        ]);
         if (cancelled) return;
 
+        const user = userResult.status === 'fulfilled' ? userResult.value : null;
         if (!user) {
           // Not signed in, OR signed in as a Supabase account with no matching
           // app user (e.g. a leftover/unlinked auth user).
@@ -56,14 +67,28 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           return;
         }
 
+        // A linked user but a genuinely failed stores fetch (e.g. a transient
+        // DB error) is a real error, not "no stores yet" — surface it via the
+        // outer catch rather than misclassifying as a brand-new merchant.
+        if (storesResult.status === 'rejected') {
+          throw storesResult.reason;
+        }
+        const visible = storesResult.value;
+
         setActiveUser(user);
         login(user.id, user.role, user.name);
 
-        const visible = await dbService.getStoresForUser(user.id);
-        if (cancelled) return;
+        // A brand-new merchant has no stores yet — onboarding is mandatory before
+        // the app is usable, so route them there (they can't reach the dashboard
+        // until they've created a store).
+        if (visible.length === 0) {
+          if (!cancelled) router.replace('/onboarding');
+          return;
+        }
+
         setStores(visible);
         const activeStoreId = useAppStore.getState().currentStoreId;
-        if (visible.length > 0 && !visible.some((s) => s.id === activeStoreId)) {
+        if (!visible.some((s) => s.id === activeStoreId)) {
           setStoreId(visible[0].id);
         }
         setChecking(false);

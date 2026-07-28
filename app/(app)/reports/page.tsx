@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useAppStore } from '@/lib/store';
 import * as dbService from '@/lib/actions';
+import { getCached, swrFetch } from '@/lib/data-cache';
 import {
   BarChart3,
   Download,
@@ -39,13 +40,12 @@ export default function ReportsPage() {
   });
 
   useEffect(() => {
-    async function loadReports() {
-      setLoading(true);
-      try {
-        const [summaries, txs] = await Promise.all([
-          dbService.getDailySummaries(currentStoreId),
-          dbService.getTransactions(currentStoreId),
-        ]);
+    let cancelled = false;
+    const summariesKey = `dailySummaries:${currentStoreId}`;
+    const txKey = `transactions:${currentStoreId}`;
+
+    // Derive the report series + summary stats from the raw datasets (cached or fresh).
+    function applyData(summaries: any[], txs: any[]) {
         const count = parseInt(dateRange);
 
         // Index summaries by calendar day.
@@ -98,13 +98,34 @@ export default function ReportsPage() {
           cashSales: series.reduce((a, c) => a + c.cashRevenue, 0),
           cardSales: series.reduce((a, c) => a + c.cardRevenue, 0),
         });
+    }
+
+    // Serve a warm cache instantly (no spinner), then revalidate in the background.
+    const cachedSummaries = getCached<any[]>(summariesKey);
+    const cachedTxs = getCached<any[]>(txKey);
+    if (cachedSummaries && cachedTxs) {
+      applyData(cachedSummaries, cachedTxs);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+
+    async function loadReports() {
+      try {
+        const [summaries, txs] = await Promise.all([
+          swrFetch(summariesKey, () => dbService.getDailySummaries(currentStoreId)),
+          swrFetch(txKey, () => dbService.getTransactions(currentStoreId)),
+        ]);
+        if (cancelled) return; // a newer effect run (store switch) owns the UI now
+        applyData(summaries, txs);
       } catch (error) {
-        console.error('Failed to load reports:', error);
+        if (!cancelled) console.error('Failed to load reports:', error);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
     loadReports();
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentStoreId, dateRange, dataVersion]);
 

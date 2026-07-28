@@ -1,8 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import { useState } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
+import { useState, useRef, useEffect } from 'react';
 import { 
   LayoutDashboard, 
   Receipt, 
@@ -17,6 +17,13 @@ import {
   CreditCard
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useAppStore } from '@/lib/store';
+import { prefetchRouteData } from '@/lib/prefetch';
+
+// Delay before an intent-hover fires a prefetch. Long enough that a fast mouse
+// sweep across the menu doesn't warm every route; short enough to win the race
+// against the click.
+const PREFETCH_INTENT_MS = 120;
 
 // Tailwind Merge Helper
 export function cnClass(...inputs: any[]) {
@@ -39,7 +46,46 @@ interface SidebarProps {
 
 export default function Sidebar({ onMobileClose, isMobileOpen = false }: SidebarProps) {
   const pathname = usePathname();
+  const router = useRouter();
+  const currentStoreId = useAppStore((s) => s.currentStoreId);
   const [isCollapsed, setIsCollapsed] = useState(false);
+
+  // Pending intent-prefetch timers, keyed by href. Cleared on mouse-leave/blur
+  // (so a sweep doesn't fire) and on unmount (so no timer outlives the component).
+  const prefetchTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+
+  const schedulePrefetch = (href: string) => {
+    const timers = prefetchTimers.current;
+    if (timers.has(href)) return;
+    const timer = setTimeout(() => {
+      timers.delete(href);
+      // Fully best-effort: a prefetch must never surface an error to the UI.
+      try {
+        router.prefetch(href);
+      } catch {
+        /* ignore */
+      }
+      prefetchRouteData(href, currentStoreId);
+    }, PREFETCH_INTENT_MS);
+    timers.set(href, timer);
+  };
+
+  const cancelPrefetch = (href: string) => {
+    const timers = prefetchTimers.current;
+    const timer = timers.get(href);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timers.delete(href);
+    }
+  };
+
+  useEffect(() => {
+    const timers = prefetchTimers.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
 
   const sidebarContent = (
     <div className="flex flex-col h-full bg-surface-container-lowest border-r border-border-light shadow-soft transition-all-custom">
@@ -67,6 +113,8 @@ export default function Sidebar({ onMobileClose, isMobileOpen = false }: Sidebar
         {navItems.map((item) => {
           const isActive = pathname === item.href || pathname.startsWith(item.href + '/');
           const Icon = item.icon;
+          // Don't warm the route we're already on (or a parent of the current path).
+          const canPrefetch = !isActive;
 
           return (
             <Link
@@ -79,6 +127,11 @@ export default function Sidebar({ onMobileClose, isMobileOpen = false }: Sidebar
                   : "text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface"
               )}
               onClick={onMobileClose}
+              onMouseEnter={canPrefetch ? () => schedulePrefetch(item.href) : undefined}
+              onFocus={canPrefetch ? () => schedulePrefetch(item.href) : undefined}
+              onTouchStart={canPrefetch ? () => schedulePrefetch(item.href) : undefined}
+              onMouseLeave={canPrefetch ? () => cancelPrefetch(item.href) : undefined}
+              onBlur={canPrefetch ? () => cancelPrefetch(item.href) : undefined}
             >
               <Icon className={cn("w-5 h-5 shrink-0", isActive ? "text-white" : "text-on-surface-variant group-hover:text-primary")} />
               {!isCollapsed && <span className="font-geist">{item.name}</span>}

@@ -25,6 +25,7 @@ import {
   assertCustomerAccess,
   assertUserInMerchant,
   accessibleStoreIds,
+  storeReadScope,
 } from './auth/authz';
 
 // ── Input validation ─────────────────────────────────────────────────────────
@@ -178,9 +179,10 @@ export async function getCustomers(storeId?: string) {
   const user = await authContext();
   if (user) {
     if (!storeId) throw new Error('A store must be selected.');
-    await assertStoreAccess(user, storeId);
+    const scope = storeReadScope(user, storeId);   // zero-query; throws for out-of-assignment staff
+    return dbService.getCustomers(storeId, scope);
   }
-  return dbService.getCustomers(storeId);
+  return dbService.getCustomers(storeId);           // mock/demo mode
 }
 
 export async function addCustomer(data: {
@@ -219,9 +221,10 @@ export async function getTransactions(storeId?: string) {
   const user = await authContext();
   if (user) {
     if (!storeId) throw new Error('A store must be selected.');
-    await assertStoreAccess(user, storeId);
+    const scope = storeReadScope(user, storeId);   // zero-query; throws for out-of-assignment staff
+    return dbService.getTransactions(storeId, scope);
   }
-  return dbService.getTransactions(storeId);
+  return dbService.getTransactions(storeId);        // mock/demo mode
 }
 
 export async function addTransaction(data: {
@@ -249,9 +252,10 @@ export async function getRewardRules(storeId?: string) {
   const user = await authContext();
   if (user) {
     if (!storeId) throw new Error('A store must be selected.');
-    await assertStoreAccess(user, storeId);
+    const scope = storeReadScope(user, storeId);   // zero-query; throws for out-of-assignment staff
+    return dbService.getRewardRules(storeId, scope);
   }
-  return dbService.getRewardRules(storeId);
+  return dbService.getRewardRules(storeId);         // mock/demo mode
 }
 
 export async function saveRewardRule(data: {
@@ -279,9 +283,10 @@ export async function getDailySummaries(storeId?: string) {
   const user = await authContext();
   if (user) {
     if (!storeId) throw new Error('A store must be selected.');
-    await assertStoreAccess(user, storeId);
+    const scope = storeReadScope(user, storeId);   // zero-query; throws for out-of-assignment staff
+    return dbService.getDailySummaries(storeId, scope);
   }
-  return dbService.getDailySummaries(storeId);
+  return dbService.getDailySummaries(storeId);      // mock/demo mode
 }
 
 // ── Stores (create / delete) ─────────────────────────────────────────────────

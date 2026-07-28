@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { Store, User } from '@/types';
+import { clearDataCache } from '@/lib/data-cache';
 
 interface AppState {
   // Auth / identity
@@ -48,18 +49,24 @@ export const useAppStore = create<AppState>()(
       currentUserRole: null,
       currentUserName: '',
       currentUserStoreIds: [],
-      login: (userId, role, name) =>
-        set({ isLoggedIn: true, currentUserId: userId, currentUserRole: role, currentUserName: name }),
-      logout: () =>
-        set({ isLoggedIn: false, currentUserId: '', currentUserRole: null, currentUserName: '' }),
-      setActiveUser: (user) =>
+      login: (userId, role, name) => {
+        clearDataCache(); // identity changed — never serve another user's cached data
+        set({ isLoggedIn: true, currentUserId: userId, currentUserRole: role, currentUserName: name });
+      },
+      logout: () => {
+        clearDataCache(); // identity changed — never serve another user's cached data
+        set({ isLoggedIn: false, currentUserId: '', currentUserRole: null, currentUserName: '' });
+      },
+      setActiveUser: (user) => {
+        clearDataCache(); // identity changed — never serve another user's cached data
         set({
           currentUserId: user.id,
           currentUserRole: user.role,
           currentUserName: user.name,
           currentMerchantId: user.merchantId,
           currentUserStoreIds: user.assignedStoreIds ?? [],
-        }),
+        });
+      },
 
       // Merchant
       setMerchantId: (id) => set({ currentMerchantId: id }),
@@ -75,7 +82,10 @@ export const useAppStore = create<AppState>()(
 
       // Data-refresh signal
       dataVersion: 0,
-      bumpData: () => set((state) => ({ dataVersion: state.dataVersion + 1 })),
+      bumpData: () => {
+        clearDataCache(); // a write occurred — all cached reads may be stale
+        set((state) => ({ dataVersion: state.dataVersion + 1 }));
+      },
 
       // Modal
       isRecordPaymentOpen: false,
